@@ -2,7 +2,8 @@
 # let statements followed by a result expression. Syntax only: no rule here checks
 # that a name is declared. Rules are named after the specification's DCG so that later
 # hooks can attach to them; trivia may appear between any two tokens.
-# [on_complete] marks rules whose completions are reported to OnComplete (observation only).
+# [on_complete] marks rules whose completions are reported to OnComplete, where the
+# symbol checker looks up variable uses and records declarations.
 #
 # Known lexical limitation (temporary, not the intended final behavior): identifier
 # does not exclude Rust keywords, so e.g. `let let = 0;` and `{ return }` are accepted.
@@ -12,9 +13,9 @@ root ::= ws body ws
 body ::= "{" ws statements result ws "}"
 
 statements ::= "" | let_stmt ws statements
-let_stmt ::= "let" ws1 optional_mut binder ws optional_annotation "=" ws expr ws ";"
+let_stmt[on_complete] ::= "let" ws1 optional_mut binder ws optional_annotation "=" ws expr ws ";"
 optional_mut ::= "" | "mut" ws1
-binder ::= identifier
+binder[on_complete] ::= identifier
 optional_annotation ::= "" | ":" ws type_name ws
 type_name ::= identifier | "Self"
 

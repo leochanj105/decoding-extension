@@ -1,4 +1,4 @@
-// Tests for variable-use lookup: with CheckVariableUses, a completed variable_use must name
+// Tests for variable-use lookup: with CheckSymbols, a completed variable_use must name
 // a variable in its environment; environment 0 is {output, len}. Only completed names are
 // checked, so an unfinished unknown name is still accepted (no future-reachability check).
 // Only failures are printed.
@@ -36,11 +36,11 @@ static std::string ReadRustGrammar() {
 }
 
 static const std::string kRust = ReadRustGrammar();
-static const harness::EnvStore kStore({"output", "len"});
+static harness::EnvStore kStore({"output", "len"});
 
 // A declared name is accepted, and the program may end after it.
 static void TestDeclared() {
-  PrefixChecker checker(kRust, "root", harness::CheckVariableUses(&kStore));
+  PrefixChecker checker(kRust, "root", harness::CheckSymbols(&kStore));
   CHECK(checker.TryAppend("{ output }"));
   CHECK(checker.CanStop());
 }
@@ -50,7 +50,7 @@ static void TestDeclared() {
 // "missing {" could begin a record, whose name is not checked. The '}' is refused
 // (offset 10).
 static void TestUndeclared() {
-  PrefixChecker checker(kRust, "root", harness::CheckVariableUses(&kStore));
+  PrefixChecker checker(kRust, "root", harness::CheckSymbols(&kStore));
   int rejected_at = -1;
   CHECK(!checker.TryAppend("{ missing }", &rejected_at));
   CHECK(rejected_at == 10);
@@ -60,12 +60,12 @@ static void TestUndeclared() {
 // "output" and is accepted; " }" would end it as the variable "out" and is refused at the
 // '}' (offset 1; the space is accepted, as in TestUndeclared).
 static void TestUnfinishedName() {
-  PrefixChecker grows(kRust, "root", harness::CheckVariableUses(&kStore));
+  PrefixChecker grows(kRust, "root", harness::CheckSymbols(&kStore));
   CHECK(grows.TryAppend("{ out"));
   CHECK(grows.TryAppend("put }"));
   CHECK(grows.CanStop());
 
-  PrefixChecker ends(kRust, "root", harness::CheckVariableUses(&kStore));
+  PrefixChecker ends(kRust, "root", harness::CheckSymbols(&kStore));
   CHECK(ends.TryAppend("{ out"));
   int rejected_at = -1;
   CHECK(!ends.TryAppend(" }", &rejected_at));
@@ -75,10 +75,10 @@ static void TestUnfinishedName() {
 // A refused Probe and a refused TryAppend leave the checker equal to a reference checker,
 // and the valid continuation "put }" then succeeds.
 static void TestRollback() {
-  PrefixChecker reference(kRust, "root", harness::CheckVariableUses(&kStore));
+  PrefixChecker reference(kRust, "root", harness::CheckSymbols(&kStore));
   CHECK(reference.TryAppend("{ out"));
 
-  PrefixChecker probed(kRust, "root", harness::CheckVariableUses(&kStore));
+  PrefixChecker probed(kRust, "root", harness::CheckSymbols(&kStore));
   CHECK(probed.TryAppend("{ out"));
   CHECK(!probed.Probe(" }"));
   CHECK(probed.Probe("put }"));
@@ -86,7 +86,7 @@ static void TestRollback() {
   CHECK(probed.TryAppend("put }"));
   CHECK(probed.CanStop());
 
-  PrefixChecker appended(kRust, "root", harness::CheckVariableUses(&kStore));
+  PrefixChecker appended(kRust, "root", harness::CheckSymbols(&kStore));
   CHECK(appended.TryAppend("{ out"));
   CHECK(!appended.TryAppend(" }"));
   CHECK(appended.DebugState() == reference.DebugState());
