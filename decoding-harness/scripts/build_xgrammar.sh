@@ -8,7 +8,7 @@
 # build directory.
 set -euo pipefail
 
-XG_COMMIT=e8f186da864908e6915617f8d14d8aeed0d7afdd
+XG_COMMIT=651f9ff8c9955010a20128ff9b39685e4dec9446
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 XG="$(cd "$HERE/../xgrammar" && pwd)"
 OUT="$HERE/build/xgrammar"
