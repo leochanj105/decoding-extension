@@ -1,12 +1,14 @@
-// Environments for the symbol checker. The parser stores only integer environment ids in
-// its states; this store maps each id to its contents. Records never change after they
-// are added and ids are never reused, so a parser state's id always means the same thing.
+// Environments for the symbol and type checkers. The parser stores only integer
+// environment ids in its states; this store maps each id to its contents. Records never
+// change after they are added and ids are never reused, so a parser state's id always
+// means the same thing.
 //
 // Records added for input that is later rolled back (a Probe, a refused TryAppend) stay
 // in the store but are no longer referenced by any parser state.
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -16,17 +18,26 @@
 
 namespace harness {
 
-// What is visible at a point of the program.
+// The types the type checker knows. kUnknown is everything else (usize, Self, ...).
+enum class Type { kUnknown, kBool, kI32 };
+
+// What is visible at a point of the program, plus what the unfinished let statement has
+// collected so far.
 struct EnvState {
-  std::set<std::string> names;         // visible variable names
+  std::map<std::string, Type> names;   // visible variables and their types
   std::optional<std::string> pending;  // name declared by an unfinished let; not yet visible
+  std::optional<Type> annotation;      // its type annotation, once type_name completes
+  std::optional<Type> expr_type;       // type of the last completed expression
 };
 
 // Environment id -> immutable EnvState.
 class EnvStore {
  public:
-  // Environment 0 holds `initial` (e.g. the function's parameter names).
+  // Environment 0 holds `initial`, every name of type kUnknown (symbol checking).
   explicit EnvStore(std::set<std::string> initial);
+
+  // A store whose environment 0 holds `initial` with the given types (type checking).
+  static EnvStore Typed(std::map<std::string, Type> initial);
 
   // Adds a record and returns its new id.
   int32_t Add(EnvState state);
@@ -38,7 +49,7 @@ class EnvStore {
   std::vector<EnvState> states_;
 };
 
-// The OnComplete callback for the Rust fragment's symbol rules:
+// The OnComplete callback for symbol checking (no types):
 //   variable_use  its text must be in names (pending is not visible); otherwise the
 //                 completion is rejected (kRejectCompletion). The id is unchanged.
 //   binder        a new record: the same names, pending = the declared name.
@@ -47,5 +58,18 @@ class EnvStore {
 // Only completed names are checked, so an unfinished unknown name (e.g. "out" on the way
 // to "output") stays acceptable. `store` must outlive the checker that uses the callback.
 OnComplete CheckSymbols(EnvStore* store);
+
+// The OnComplete callback for type checking. Every let needs an annotation, bool or i32,
+// and an initializer of that type: true, false, a plain integer literal (i32), or a
+// variable of that type. Anything else in a let is rejected when the let completes.
+//   variable_use  as in CheckSymbols.
+//   binder        a new record: the same names, pending = the name, nothing collected.
+//   type_name     a new record with annotation = bool, i32 or kUnknown.
+//   expr          the record with expr_type = the expression's type: true/false bool,
+//                 plain digits i32, a name its variable's type, anything else kUnknown.
+//   let_stmt      rejected unless annotation is bool or i32 and expr_type equals it;
+//                 otherwise a new record with names plus pending: annotation.
+//   other rules   the id is unchanged.
+OnComplete CheckTypes(EnvStore* store);
 
 }  // namespace harness

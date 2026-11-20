@@ -1,5 +1,5 @@
 // Tests for OnComplete: every completion of a rule marked [on_complete] (in the Rust
-// grammar, variable_use) is reported with the rule name, the matched text and its
+// grammar: variable_use, expr, binder, type_name, let_stmt) is reported with the rule name, the matched text and its
 // [begin, end) byte offsets. Only failures are printed.
 #include "prefix_checker.h"
 
@@ -52,12 +52,16 @@ static void TestOutThenPut() {
   std::vector<Event> events;
   PrefixChecker checker(kRust, "root", RecordInto(&events));
 
-  // Each byte of "out" completes variable_use once more, always starting at offset 2.
+  // Each byte of "out" completes variable_use once more, always starting at offset 2, and
+  // with it the expr that consists of that variable.
   CHECK(checker.TryAppend("{ out"));
   std::vector<Event> expected = {
       {"variable_use", "o", 2, 3},
+      {"expr", "o", 2, 3},
       {"variable_use", "ou", 2, 4},
+      {"expr", "ou", 2, 4},
       {"variable_use", "out", 2, 5},
+      {"expr", "out", 2, 5},
   };
   CHECK(events == expected);
 
@@ -66,8 +70,11 @@ static void TestOutThenPut() {
   CHECK(checker.TryAppend("put }"));
   expected = {
       {"variable_use", "outp", 2, 6},
+      {"expr", "outp", 2, 6},
       {"variable_use", "outpu", 2, 7},
+      {"expr", "outpu", 2, 7},
       {"variable_use", "output", 2, 8},
+      {"expr", "output", 2, 8},
   };
   CHECK(events == expected);
   CHECK(checker.CanStop());
@@ -93,8 +100,11 @@ static void TestProbeThenAppend() {
   std::vector<Event> probed = events;
   std::vector<Event> expected = {
       {"variable_use", "outp", 2, 6},
+      {"expr", "outp", 2, 6},
       {"variable_use", "outpu", 2, 7},
+      {"expr", "outpu", 2, 7},
       {"variable_use", "output", 2, 8},
+      {"expr", "output", 2, 8},
   };
   CHECK(probed == expected);
 
@@ -125,8 +135,11 @@ static void TestFailedTryAppend() {
   CHECK(reference.TryAppend("put }"));
   std::vector<Event> expected = {
       {"variable_use", "outp", 2, 6},
+      {"expr", "outp", 2, 6},
       {"variable_use", "outpu", 2, 7},
+      {"expr", "outpu", 2, 7},
       {"variable_use", "output", 2, 8},
+      {"expr", "output", 2, 8},
   };
   CHECK(events == expected);
   CHECK(reference_events == expected);

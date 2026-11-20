@@ -1,11 +1,22 @@
 #include "env_store.h"
 
+#include <cctype>
 #include <stdexcept>
 #include <utility>
 
 namespace harness {
 
-EnvStore::EnvStore(std::set<std::string> initial) { states_.push_back(EnvState{std::move(initial), std::nullopt}); }
+EnvStore::EnvStore(std::set<std::string> initial) {
+  EnvState first;
+  for (const auto& name : initial) first.names[name] = Type::kUnknown;
+  states_.push_back(std::move(first));
+}
+
+EnvStore EnvStore::Typed(std::map<std::string, Type> initial) {
+  EnvStore store({});
+  store.states_[0].names = std::move(initial);
+  return store;
+}
 
 int32_t EnvStore::Add(EnvState state) {
   states_.push_back(std::move(state));
@@ -18,24 +29,89 @@ const EnvState& EnvStore::Get(int32_t id) const {
   return states_[id];
 }
 
-OnComplete CheckSymbols(EnvStore* store) {
-  return [store](const std::string& rule, const std::string& text, int64_t, int64_t, int32_t env) {
-    if (rule == "variable_use") {
-      return store->Get(env).names.count(text) > 0 ? env : xgrammar::kRejectCompletion;
-    }
-    if (rule == "binder") {
-      EnvState declaring{store->Get(env).names, text};
-      return store->Add(std::move(declaring));
-    }
-    if (rule == "let_stmt") {
-      const EnvState& before = store->Get(env);
-      if (!before.pending) throw std::logic_error("let_stmt completed without a pending binder");
-      EnvState after{before.names, std::nullopt};
-      after.names.insert(*before.pending);
-      return store->Add(std::move(after));
-    }
+// The steps of the checkers, one per hooked rule. Each takes the completed rule's env id
+// and returns the id its parent continues with, or kRejectCompletion.
+namespace {
+
+enum class Checking { kSymbols, kTypes };
+
+// variable_use: the name must be visible (a pending declaration is not).
+int32_t LookUpVariable(const EnvStore& store, int32_t env, const std::string& name) {
+  return store.Get(env).names.count(name) > 0 ? env : xgrammar::kRejectCompletion;
+}
+
+// binder: remember the declared name for this let; nothing collected for it yet.
+int32_t BeginDeclaration(EnvStore* store, int32_t env, const std::string& name) {
+  return store->Add(EnvState{store->Get(env).names, name, std::nullopt, std::nullopt});
+}
+
+// type_name: the let's annotation.
+int32_t RecordAnnotation(EnvStore* store, int32_t env, const std::string& type_name) {
+  EnvState annotated = store->Get(env);
+  annotated.annotation = type_name == "bool" ? Type::kBool : type_name == "i32" ? Type::kI32 : Type::kUnknown;
+  return store->Add(std::move(annotated));
+}
+
+bool IsDigits(const std::string& text) {
+  if (text.empty()) return false;
+  for (char c : text)
+    if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+  return true;
+}
+
+// The type of a completed expression, from its text. The grammar guarantees that the text
+// is a whole expression, so a name here is exactly a variable use.
+Type ExpressionType(const EnvState& env, const std::string& text) {
+  if (text == "true" || text == "false") return Type::kBool;
+  if (IsDigits(text)) return Type::kI32;
+  auto it = env.names.find(text);
+  if (it != env.names.end()) return it->second;
+  return Type::kUnknown;  // a compound expression, a suffixed literal, None, ...
+}
+
+// expr: the type of the expression just completed (unchanged id if already recorded).
+int32_t RecordExpressionType(EnvStore* store, int32_t env, const std::string& text) {
+  const EnvState& current = store->Get(env);
+  Type type = ExpressionType(current, text);
+  if (current.expr_type == type) return env;
+  EnvState typed = current;
+  typed.expr_type = type;
+  return store->Add(std::move(typed));
+}
+
+// let_stmt: publish the pending name. When checking types, the annotation must be bool or
+// i32 and the initializer must have that type; the name gets the annotated type.
+int32_t CompleteDeclaration(EnvStore* store, int32_t env, Checking checking) {
+  const EnvState& before = store->Get(env);
+  if (!before.pending) throw std::logic_error("let_stmt completed without a pending binder");
+  Type type = Type::kUnknown;
+  if (checking == Checking::kTypes) {
+    bool supported = before.annotation == Type::kBool || before.annotation == Type::kI32;
+    if (!supported || before.expr_type != before.annotation) return xgrammar::kRejectCompletion;
+    type = *before.annotation;
+  }
+  EnvState after{before.names, std::nullopt, std::nullopt, std::nullopt};
+  after.names[*before.pending] = type;
+  return store->Add(std::move(after));
+}
+
+// The OnComplete callback: dispatch each hooked rule to its step. Without type checking,
+// type_name and expr keep their id.
+OnComplete MakeChecker(EnvStore* store, Checking checking) {
+  return [store, checking](const std::string& rule, const std::string& text, int64_t, int64_t, int32_t env) {
+    if (rule == "variable_use") return LookUpVariable(*store, env, text);
+    if (rule == "binder") return BeginDeclaration(store, env, text);
+    if (rule == "let_stmt") return CompleteDeclaration(store, env, checking);
+    if (checking == Checking::kTypes && rule == "type_name") return RecordAnnotation(store, env, text);
+    if (checking == Checking::kTypes && rule == "expr") return RecordExpressionType(store, env, text);
     return env;
   };
 }
+
+}  // namespace
+
+OnComplete CheckSymbols(EnvStore* store) { return MakeChecker(store, Checking::kSymbols); }
+
+OnComplete CheckTypes(EnvStore* store) { return MakeChecker(store, Checking::kTypes); }
 
 }  // namespace harness

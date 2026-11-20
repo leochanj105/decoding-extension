@@ -3,7 +3,7 @@
 # that a name is declared. Rules are named after the specification's DCG so that later
 # hooks can attach to them; trivia may appear between any two tokens.
 # [on_complete] marks rules whose completions are reported to OnComplete, where the
-# symbol checker looks up variable uses and records declarations.
+# symbol and type checkers look up variable uses and record declarations.
 #
 # Known lexical limitation (temporary, not the intended final behavior): identifier
 # does not exclude Rust keywords, so e.g. `let let = 0;` and `{ return }` are accepted.
@@ -17,14 +17,14 @@ let_stmt[on_complete] ::= "let" ws1 optional_mut binder ws optional_annotation "
 optional_mut ::= "" | "mut" ws1
 binder[on_complete] ::= identifier
 optional_annotation ::= "" | ":" ws type_name ws
-type_name ::= identifier | "Self"
+type_name[on_complete] ::= identifier | "Self"
 
 # A `return` directly followed by an identifier character would be one identifier, so
 # ws1 is needed there; before "!" or "(" no space is needed.
 result ::= expr | "return" return_expr ws ";"
 return_expr ::= ws1 expr | ws not_expr | ws paren_expr
 
-expr ::= variable_use | integer | "true" | "false" | "None" | not_expr | paren_expr
+expr[on_complete] ::= variable_use | integer | "true" | "false" | "None" | not_expr | paren_expr
        | method_call | record
 not_expr ::= "!" ws expr
 paren_expr ::= "(" ws expr ws ")"
