@@ -42,13 +42,45 @@ int32_t LookUpVariable(const EnvStore& store, int32_t env, const std::string& na
 
 // binder: remember the declared name for this let; nothing collected for it yet.
 int32_t BeginDeclaration(EnvStore* store, int32_t env, const std::string& name) {
-  return store->Add(EnvState{store->Get(env).names, name, std::nullopt, std::nullopt});
+  EnvState declaring = store->Get(env);
+  declaring.pending = name;
+  declaring.annotation = std::nullopt;
+  declaring.expr_type = std::nullopt;
+  return store->Add(std::move(declaring));
 }
 
-// record_name: the constructor must be in the table, when a table is given.
-int32_t LookUpConstructor(const ConstructorTable* constructors, int32_t env, const std::string& name) {
+// record_name: the constructor must be in the table, when a table is given. When field
+// labels are checked too, the literal's struct becomes current_struct; a literal inside
+// another one is rejected (nesting is not supported yet).
+int32_t LookUpConstructor(EnvStore* store, const ConstructorTable* constructors, const FieldTable* fields,
+                          int32_t env, const std::string& name) {
   if (constructors == nullptr) return env;
-  return constructors->count(name) > 0 ? env : xgrammar::kRejectCompletion;
+  auto it = constructors->find(name);
+  if (it == constructors->end()) return xgrammar::kRejectCompletion;
+  if (fields == nullptr) return env;
+  const EnvState& current = store->Get(env);
+  if (current.current_struct) return xgrammar::kRejectCompletion;
+  EnvState building = current;
+  building.current_struct = it->second;
+  return store->Add(std::move(building));
+}
+
+// field_label: the label must be a field of the struct being built.
+int32_t LookUpField(const EnvStore& store, const FieldTable* fields, int32_t env, const std::string& label) {
+  if (fields == nullptr) return env;
+  const EnvState& current = store.Get(env);
+  if (!current.current_struct) return xgrammar::kRejectCompletion;
+  auto it = fields->find(*current.current_struct);
+  if (it == fields->end() || it->second.count(label) == 0) return xgrammar::kRejectCompletion;
+  return env;
+}
+
+// record: the literal is finished; a later, separate literal may start.
+int32_t EndRecord(EnvStore* store, const FieldTable* fields, int32_t env) {
+  if (fields == nullptr || !store->Get(env).current_struct) return env;
+  EnvState done = store->Get(env);
+  done.current_struct = std::nullopt;
+  return store->Add(std::move(done));
 }
 
 // type_name: the let's annotation.
@@ -96,18 +128,26 @@ int32_t CompleteDeclaration(EnvStore* store, int32_t env, Checking checking) {
     if (!supported || before.expr_type != before.annotation) return xgrammar::kRejectCompletion;
     type = *before.annotation;
   }
-  EnvState after{before.names, std::nullopt, std::nullopt, std::nullopt};
+  EnvState after = before;
   after.names[*before.pending] = type;
+  after.pending = std::nullopt;
+  after.annotation = std::nullopt;
+  after.expr_type = std::nullopt;
   return store->Add(std::move(after));
 }
 
 // The OnComplete callback: dispatch each hooked rule to its step. Without type checking,
 // type_name and expr keep their id.
-OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTable* constructors) {
-  return [store, checking, constructors](const std::string& rule, const std::string& text, int64_t, int64_t,
-                                         int32_t env) {
+OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTable* constructors,
+                       const FieldTable* fields) {
+  if (fields != nullptr && constructors == nullptr)
+    throw std::invalid_argument("a field table needs a constructor table to resolve struct names");
+  return [store, checking, constructors, fields](const std::string& rule, const std::string& text, int64_t,
+                                                 int64_t, int32_t env) {
     if (rule == "variable_use") return LookUpVariable(*store, env, text);
-    if (rule == "record_name") return LookUpConstructor(constructors, env, text);
+    if (rule == "record_name") return LookUpConstructor(store, constructors, fields, env, text);
+    if (rule == "field_label") return LookUpField(*store, fields, env, text);
+    if (rule == "record") return EndRecord(store, fields, env);
     if (rule == "binder") return BeginDeclaration(store, env, text);
     if (rule == "let_stmt") return CompleteDeclaration(store, env, checking);
     if (checking == Checking::kTypes && rule == "type_name") return RecordAnnotation(store, env, text);
@@ -118,12 +158,12 @@ OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTabl
 
 }  // namespace
 
-OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors) {
-  return MakeChecker(store, Checking::kSymbols, constructors);
+OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors, const FieldTable* fields) {
+  return MakeChecker(store, Checking::kSymbols, constructors, fields);
 }
 
-OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors) {
-  return MakeChecker(store, Checking::kTypes, constructors);
+OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors, const FieldTable* fields) {
+  return MakeChecker(store, Checking::kTypes, constructors, fields);
 }
 
 }  // namespace harness

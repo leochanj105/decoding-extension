@@ -28,6 +28,7 @@ struct EnvState {
   std::optional<std::string> pending;  // name declared by an unfinished let; not yet visible
   std::optional<Type> annotation;      // its type annotation, once type_name completes
   std::optional<Type> expr_type;       // type of the last completed expression
+  std::optional<std::string> current_struct;  // struct of the literal being built, if any
 };
 
 // Environment id -> immutable EnvState.
@@ -53,18 +54,29 @@ class EnvStore {
 // {"BitWriter": "BitWriter", "Self": "BitWriter"}. Fixed for the whole function body.
 using ConstructorTable = std::map<std::string, std::string>;
 
+// Struct type -> (field name -> declared type, as written in the prompt), e.g. for
+// BitWriter: output: Option<&'a mut [u8]>, len: usize, cur_bit: usize, count_only: bool.
+// Only field names are checked so far; the types are kept for later.
+using FieldTable = std::map<std::string, std::map<std::string, std::string>>;
+
 // The OnComplete callback for symbol checking (no types):
 //   variable_use  its text must be in names (pending is not visible); otherwise the
 //                 completion is rejected (kRejectCompletion). The id is unchanged.
 //   binder        a new record: the same names, pending = the declared name.
 //   let_stmt      a new record: names plus the pending name, nothing pending.
 //   record_name   if `constructors` is given, the name must be in it; otherwise the
-//                 completion is rejected. The id is unchanged.
+//                 completion is rejected. With `fields` too, the literal's struct (e.g.
+//                 Self -> BitWriter) becomes current_struct, and a literal inside another
+//                 one (current_struct already set) is rejected: nesting is not supported.
+//   field_label   with `fields`, the label must be a field of current_struct.
+//   record        with `fields`, current_struct is cleared again.
 //   other rules   the id is unchanged.
 // Only completed names are checked, so an unfinished unknown name (e.g. "out" on the way
-// to "output") stays acceptable. `store` (and `constructors`, if given) must outlive the
-// checker that uses the callback. Without `constructors`, constructor names are not checked.
-OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = nullptr);
+// to "output") stays acceptable. `store` (and the tables, if given) must outlive the
+// checker that uses the callback. Without `constructors`, constructor names are not
+// checked; without `fields`, field labels are not. `fields` requires `constructors`.
+OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = nullptr,
+                        const FieldTable* fields = nullptr);
 
 // The OnComplete callback for type checking. Every let needs an annotation, bool or i32,
 // and an initializer of that type: true, false, a plain integer literal (i32), or a
@@ -76,8 +88,9 @@ OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = 
 //                 plain digits i32, a name its variable's type, anything else kUnknown.
 //   let_stmt      rejected unless annotation is bool or i32 and expr_type equals it;
 //                 otherwise a new record with names plus pending: annotation.
-//   record_name   as in CheckSymbols.
+//   record_name, field_label, record   as in CheckSymbols.
 //   other rules   the id is unchanged.
-OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors = nullptr);
+OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors = nullptr,
+                      const FieldTable* fields = nullptr);
 
 }  // namespace harness

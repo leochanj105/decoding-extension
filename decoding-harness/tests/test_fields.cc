@@ -1,0 +1,98 @@
+// Tests for explicit field-label checking with CheckSymbols, for BitWriter::new: in
+// `N { label: value }`, label must be a field of the struct N resolves to (Self ->
+// BitWriter). Struct literals inside other literals are not supported yet and are
+// rejected. Environment 0 is {output, len}. Only failures are printed.
+#include "env_store.h"
+#include "prefix_checker.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+using harness::PrefixChecker;
+
+static int failures = 0;
+
+#define CHECK(condition)                                  \
+  do {                                                    \
+    if (!(condition)) {                                   \
+      printf("FAIL line %d: %s\n", __LINE__, #condition); \
+      ++failures;                                         \
+    }                                                     \
+  } while (0)
+
+static std::string ReadRustGrammar() {
+  std::ifstream in(HARNESS_SOURCE_DIR "/grammars/rust_fragment_v0.ebnf");
+  if (!in) {
+    printf("cannot read the Rust grammar\n");
+    exit(2);
+  }
+  std::stringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+
+static const std::string kRust = ReadRustGrammar();
+static const harness::ConstructorTable kConstructors = {{"BitWriter", "BitWriter"}, {"Self", "BitWriter"}};
+// The fields of BitWriter, with their declared types, from bitwriter_new.prompt.txt.
+static const harness::FieldTable kFields = {
+    {"BitWriter",
+     {{"output", "Option<&'a mut [u8]>"}, {"len", "usize"}, {"cur_bit", "usize"}, {"count_only", "bool"}}},
+};
+
+// count_only is a field of BitWriter (Self resolves to BitWriter).
+static void TestKnownField() {
+  harness::EnvStore store({"output", "len"});
+  PrefixChecker checker(kRust, "root", harness::CheckSymbols(&store, &kConstructors, &kFields));
+  CHECK(checker.TryAppend("{ Self { count_only: true } }"));
+  CHECK(checker.CanStop());
+}
+
+// flag is not a field, even though a local variable flag exists: the ':' after it is
+// refused (offset 30). Without the ':' it could still be a shorthand field.
+static void TestUnknownField() {
+  harness::EnvStore store({"output", "len"});
+  PrefixChecker checker(kRust, "root", harness::CheckSymbols(&store, &kConstructors, &kFields));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ let flag = true; Self { flag: true } }", &rejected_at));
+  CHECK(rejected_at == 30);
+}
+
+// A literal inside another one is rejected: after the inner Self nothing can follow, so
+// the space after it is refused (offset 25).
+static void TestNestedLiteral() {
+  harness::EnvStore store({"output", "len"});
+  PrefixChecker checker(kRust, "root", harness::CheckSymbols(&store, &kConstructors, &kFields));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { count_only: Self {} } }", &rejected_at));
+  CHECK(rejected_at == 25);
+}
+
+// Two separate literals in a row are accepted: the first one clears current_struct when it
+// completes.
+static void TestSuccessiveLiterals() {
+  harness::EnvStore store({"output", "len"});
+  PrefixChecker checker(kRust, "root", harness::CheckSymbols(&store, &kConstructors, &kFields));
+  CHECK(checker.TryAppend("{ let a = Self { len: len }; BitWriter { count_only: true } }"));
+  CHECK(checker.CanStop());
+}
+
+// Without a field table, labels are not checked, as before.
+static void TestNoFieldTable() {
+  harness::EnvStore store({"output", "len"});
+  PrefixChecker checker(kRust, "root", harness::CheckSymbols(&store, &kConstructors));
+  CHECK(checker.TryAppend("{ Self { flag: true } }"));
+  CHECK(checker.CanStop());
+}
+
+int main() {
+  TestKnownField();
+  TestUnknownField();
+  TestNestedLiteral();
+  TestSuccessiveLiterals();
+  TestNoFieldTable();
+  printf("%d failure(s)\n", failures);
+  return failures == 0 ? 0 : 1;
+}
