@@ -45,6 +45,12 @@ int32_t BeginDeclaration(EnvStore* store, int32_t env, const std::string& name) 
   return store->Add(EnvState{store->Get(env).names, name, std::nullopt, std::nullopt});
 }
 
+// record_name: the constructor must be in the table, when a table is given.
+int32_t LookUpConstructor(const ConstructorTable* constructors, int32_t env, const std::string& name) {
+  if (constructors == nullptr) return env;
+  return constructors->count(name) > 0 ? env : xgrammar::kRejectCompletion;
+}
+
 // type_name: the let's annotation.
 int32_t RecordAnnotation(EnvStore* store, int32_t env, const std::string& type_name) {
   EnvState annotated = store->Get(env);
@@ -97,9 +103,11 @@ int32_t CompleteDeclaration(EnvStore* store, int32_t env, Checking checking) {
 
 // The OnComplete callback: dispatch each hooked rule to its step. Without type checking,
 // type_name and expr keep their id.
-OnComplete MakeChecker(EnvStore* store, Checking checking) {
-  return [store, checking](const std::string& rule, const std::string& text, int64_t, int64_t, int32_t env) {
+OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTable* constructors) {
+  return [store, checking, constructors](const std::string& rule, const std::string& text, int64_t, int64_t,
+                                         int32_t env) {
     if (rule == "variable_use") return LookUpVariable(*store, env, text);
+    if (rule == "record_name") return LookUpConstructor(constructors, env, text);
     if (rule == "binder") return BeginDeclaration(store, env, text);
     if (rule == "let_stmt") return CompleteDeclaration(store, env, checking);
     if (checking == Checking::kTypes && rule == "type_name") return RecordAnnotation(store, env, text);
@@ -110,8 +118,12 @@ OnComplete MakeChecker(EnvStore* store, Checking checking) {
 
 }  // namespace
 
-OnComplete CheckSymbols(EnvStore* store) { return MakeChecker(store, Checking::kSymbols); }
+OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors) {
+  return MakeChecker(store, Checking::kSymbols, constructors);
+}
 
-OnComplete CheckTypes(EnvStore* store) { return MakeChecker(store, Checking::kTypes); }
+OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors) {
+  return MakeChecker(store, Checking::kTypes, constructors);
+}
 
 }  // namespace harness

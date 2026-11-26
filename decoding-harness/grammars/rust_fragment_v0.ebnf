@@ -3,7 +3,8 @@
 # that a name is declared. Rules are named after the specification's DCG so that later
 # hooks can attach to them; trivia may appear between any two tokens.
 # [on_complete] marks rules whose completions are reported to OnComplete, where the
-# symbol and type checkers look up variable uses and record declarations.
+# symbol and type checkers look up variable uses and constructors, and record
+# declarations.
 #
 # Known lexical limitation (temporary, not the intended final behavior): identifier
 # does not exclude Rust keywords, so e.g. `let let = 0;` and `{ return }` are accepted.
@@ -33,7 +34,7 @@ method_call ::= variable_use ws "." ws method_name ws "(" ws ")"
 method_name ::= identifier
 
 record ::= record_name ws "{" ws fields "}"
-record_name ::= identifier | "Self"
+record_name[on_complete] ::= identifier | "Self"
 fields ::= "" | field ws field_tail
 field ::= field_label ws ":" ws expr | shorthand_field
 field_label ::= identifier

@@ -49,15 +49,22 @@ class EnvStore {
   std::vector<EnvState> states_;
 };
 
+// Constructor name -> the struct type it builds, e.g. for BitWriter::new
+// {"BitWriter": "BitWriter", "Self": "BitWriter"}. Fixed for the whole function body.
+using ConstructorTable = std::map<std::string, std::string>;
+
 // The OnComplete callback for symbol checking (no types):
 //   variable_use  its text must be in names (pending is not visible); otherwise the
 //                 completion is rejected (kRejectCompletion). The id is unchanged.
 //   binder        a new record: the same names, pending = the declared name.
 //   let_stmt      a new record: names plus the pending name, nothing pending.
+//   record_name   if `constructors` is given, the name must be in it; otherwise the
+//                 completion is rejected. The id is unchanged.
 //   other rules   the id is unchanged.
 // Only completed names are checked, so an unfinished unknown name (e.g. "out" on the way
-// to "output") stays acceptable. `store` must outlive the checker that uses the callback.
-OnComplete CheckSymbols(EnvStore* store);
+// to "output") stays acceptable. `store` (and `constructors`, if given) must outlive the
+// checker that uses the callback. Without `constructors`, constructor names are not checked.
+OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = nullptr);
 
 // The OnComplete callback for type checking. Every let needs an annotation, bool or i32,
 // and an initializer of that type: true, false, a plain integer literal (i32), or a
@@ -69,7 +76,8 @@ OnComplete CheckSymbols(EnvStore* store);
 //                 plain digits i32, a name its variable's type, anything else kUnknown.
 //   let_stmt      rejected unless annotation is bool or i32 and expr_type equals it;
 //                 otherwise a new record with names plus pending: annotation.
+//   record_name   as in CheckSymbols.
 //   other rules   the id is unchanged.
-OnComplete CheckTypes(EnvStore* store);
+OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors = nullptr);
 
 }  // namespace harness
