@@ -8,13 +8,13 @@ namespace harness {
 
 EnvStore::EnvStore(std::set<std::string> initial) {
   EnvState first;
-  for (const auto& name : initial) first.names[name] = Type::kUnknown;
+  for (const auto& name : initial) first.names[name] = Binding{Type::kUnknown};
   states_.push_back(std::move(first));
 }
 
 EnvStore EnvStore::Typed(std::map<std::string, Type> initial) {
   EnvStore store({});
-  store.states_[0].names = std::move(initial);
+  for (const auto& [name, type] : initial) store.states_[0].names[name] = Binding{type};
   return store;
 }
 
@@ -35,15 +35,18 @@ namespace {
 
 enum class Checking { kSymbols, kTypes };
 
-// variable_use: the name must be visible (a pending declaration is not). When methods are
-// checked, its type is recorded: it may be a method call's receiver.
-int32_t LookUpVariable(EnvStore* store, const MethodTable* methods, int32_t env, const std::string& name) {
+// variable_use: the name must be visible (a pending declaration is not), and, when ownership
+// is checked, not moved. When methods are checked, its type is recorded: it may be a method
+// call's receiver. A use here never moves the value.
+int32_t LookUpVariable(EnvStore* store, const MethodTable* methods, const CopyTypes* copy_types, int32_t env,
+                       const std::string& name) {
   const EnvState& current = store->Get(env);
   auto it = current.names.find(name);
   if (it == current.names.end()) return xgrammar::kRejectCompletion;
+  if (copy_types != nullptr && it->second.moved) return xgrammar::kRejectCompletion;
   if (methods == nullptr) return env;
   EnvState used = current;
-  used.variable_type = it->second;
+  used.variable_type = it->second.type;
   return store->Add(std::move(used));
 }
 
@@ -106,10 +109,13 @@ int32_t LookUpField(EnvStore* store, const FieldTable* fields, Checking checking
 }
 
 // shorthand_field: `name` is both the field and its value. It must be a field of the struct
-// being built and a visible variable; when both types are known, they must be equal.
-int32_t CheckShorthandField(const EnvStore& store, const FieldTable* fields, int32_t env, const std::string& name) {
+// being built and a visible variable; when both types are known, they must be equal. When
+// ownership is checked, the variable must not be moved, and a value whose type is not Copy
+// is moved into the field.
+int32_t CheckShorthandField(EnvStore* store, const FieldTable* fields, const CopyTypes* copy_types, int32_t env,
+                            const std::string& name) {
   if (fields == nullptr) return env;
-  const EnvState& current = store.Get(env);
+  const EnvState& current = store->Get(env);
   if (!current.current_struct) return xgrammar::kRejectCompletion;
   auto it = fields->find(*current.current_struct);
   if (it == fields->end()) return xgrammar::kRejectCompletion;
@@ -117,10 +123,16 @@ int32_t CheckShorthandField(const EnvStore& store, const FieldTable* fields, int
   if (field == it->second.end()) return xgrammar::kRejectCompletion;
   auto variable = current.names.find(name);
   if (variable == current.names.end()) return xgrammar::kRejectCompletion;
+  const Binding& binding = variable->second;
   Type declared = TypeFromName(field->second);
-  bool both_known = declared != Type::kUnknown && variable->second != Type::kUnknown;
-  if (both_known && declared != variable->second) return xgrammar::kRejectCompletion;
-  return env;
+  bool both_known = declared != Type::kUnknown && binding.type != Type::kUnknown;
+  if (both_known && declared != binding.type) return xgrammar::kRejectCompletion;
+  if (copy_types == nullptr) return env;
+  if (binding.moved) return xgrammar::kRejectCompletion;
+  if (copy_types->count(binding.type.name) > 0) return env;  // copied, not moved
+  EnvState moved = current;
+  moved.names[name].moved = true;
+  return store->Add(std::move(moved));
 }
 
 // Whether a value of type `actual` may be used where `expected` is required: the same type,
@@ -174,7 +186,7 @@ Type ExpressionType(const EnvState& env, const std::string& text) {
   if (text == "0") return Type::kIntegerLiteral;  // typed by context
   if (IsDigits(text)) return Type::kI32;
   auto it = env.names.find(text);
-  if (it != env.names.end()) return it->second;
+  if (it != env.names.end()) return it->second.type;
   return Type::kUnknown;  // a compound expression, a suffixed literal, None, ...
 }
 
@@ -203,7 +215,7 @@ int32_t CompleteDeclaration(EnvStore* store, int32_t env, Checking checking) {
     type = *before.annotation;
   }
   EnvState after = before;
-  after.names[*before.pending] = type;
+  after.names[*before.pending] = Binding{type};  // a new binding starts available
   after.pending = std::nullopt;
   after.annotation = std::nullopt;
   after.expr_type = std::nullopt;
@@ -213,17 +225,18 @@ int32_t CompleteDeclaration(EnvStore* store, int32_t env, Checking checking) {
 // The OnComplete callback: dispatch each hooked rule to its step. Without type checking,
 // type_name and expr keep their id.
 OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTable* constructors,
-                       const FieldTable* fields, const MethodTable* methods) {
+                       const FieldTable* fields, const MethodTable* methods, const CopyTypes* copy_types) {
   if (fields != nullptr && constructors == nullptr)
     throw std::invalid_argument("a field table needs a constructor table to resolve struct names");
-  return [store, checking, constructors, fields, methods](const std::string& rule, const std::string& text,
-                                                          int64_t, int64_t, int32_t env) {
-    if (rule == "variable_use") return LookUpVariable(store, methods, env, text);
+  return [store, checking, constructors, fields, methods, copy_types](
+             const std::string& rule, const std::string& text, int64_t, int64_t, int32_t env) {
+    if (rule == "variable_use") return LookUpVariable(store, methods, copy_types, env, text);
     if (rule == "method_name") return LookUpMethod(store, methods, env, text);
     if (rule == "record_name") return LookUpConstructor(store, constructors, fields, env, text);
     if (rule == "field_label") return LookUpField(store, fields, checking, env, text);
     if (checking == Checking::kTypes && rule == "field") return CompleteField(store, env);
-    if (checking == Checking::kTypes && rule == "shorthand_field") return CheckShorthandField(*store, fields, env, text);
+    if (checking == Checking::kTypes && rule == "shorthand_field")
+      return CheckShorthandField(store, fields, copy_types, env, text);
     if (rule == "record") return EndRecord(store, fields, env);
     if (rule == "binder") return BeginDeclaration(store, env, text);
     if (rule == "let_stmt") return CompleteDeclaration(store, env, checking);
@@ -236,12 +249,12 @@ OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTabl
 }  // namespace
 
 OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors, const FieldTable* fields) {
-  return MakeChecker(store, Checking::kSymbols, constructors, fields, nullptr);
+  return MakeChecker(store, Checking::kSymbols, constructors, fields, nullptr, nullptr);
 }
 
 OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors, const FieldTable* fields,
-                      const MethodTable* methods) {
-  return MakeChecker(store, Checking::kTypes, constructors, fields, methods);
+                      const MethodTable* methods, const CopyTypes* copy_types) {
+  return MakeChecker(store, Checking::kTypes, constructors, fields, methods, copy_types);
 }
 
 }  // namespace harness

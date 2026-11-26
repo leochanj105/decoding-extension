@@ -35,10 +35,17 @@ inline const Type Type::kI32{"i32"};
 inline const Type Type::kUsize{"usize"};
 inline const Type Type::kIntegerLiteral{"{integer}"};
 
+// A visible variable: its type, and whether its value has been moved out (set only when
+// ownership checking is on).
+struct Binding {
+  Type type;
+  bool moved = false;
+};
+
 // What is visible at a point of the program, plus what the unfinished let statement has
 // collected so far.
 struct EnvState {
-  std::map<std::string, Type> names;   // visible variables and their types
+  std::map<std::string, Binding> names;  // visible variables
   std::optional<std::string> pending;  // name declared by an unfinished let; not yet visible
   std::optional<Type> annotation;      // its type annotation, once type_name completes
   std::optional<Type> expr_type;       // type of the last completed expression
@@ -79,6 +86,9 @@ using FieldTable = std::map<std::string, std::map<std::string, std::string>>;
 // (receiver type, method name) -> return type, for zero-argument methods, e.g.
 // {("Option<&'a mut [u8]>", "is_none"): "bool"}.
 using MethodTable = std::map<std::pair<std::string, std::string>, std::string>;
+
+// The types whose values are copied rather than moved, e.g. {"bool", "i32", "usize"}.
+using CopyTypes = std::set<std::string>;
 
 // The OnComplete callback for symbol checking (no types):
 //   variable_use  its text must be in names (pending is not visible); otherwise the
@@ -125,8 +135,13 @@ OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = 
 //                 no method m, the completion is rejected; otherwise call_type = m's
 //                 return type.
 //   expr          an expression that is a method call gets call_type as its type.
+// With `copy_types`, values are moved (ownership checking, opt-in):
+//   variable_use, shorthand_field   a moved variable is rejected.
+//   shorthand_field   on success, a variable whose type is not in copy_types is moved.
+//   A method receiver (x in x.m()) is only borrowed: it stays available.
 //   other rules   the id is unchanged.
 OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors = nullptr,
-                      const FieldTable* fields = nullptr, const MethodTable* methods = nullptr);
+                      const FieldTable* fields = nullptr, const MethodTable* methods = nullptr,
+                      const CopyTypes* copy_types = nullptr);
 
 }  // namespace harness
