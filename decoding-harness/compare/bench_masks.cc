@@ -6,12 +6,12 @@
 // call and one FillBitmask call are timed, each on its own. Not timed: building the
 // checker/matcher, accepting tokens, unpacking the native bitmask, comparing masks.
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "bench_timing.h"
 #include "cases.h"
 #include "exhaustive_mask.h"
 #include "native_mask.h"
@@ -19,19 +19,8 @@
 #include "vocabulary.h"
 
 using namespace harness;
-using Clock = std::chrono::steady_clock;
 
 static const int kRuns = 5;
-
-static double Median(std::vector<double> v) {
-  std::sort(v.begin(), v.end());
-  size_t n = v.size();
-  return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
-}
-
-static double MicrosSince(Clock::time_point start) {
-  return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
-}
 
 int main() {
   const xgrammar::TokenizerInfo info =

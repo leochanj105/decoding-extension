@@ -21,6 +21,11 @@ class Checker {
   // -1 if every byte is accepted.
   virtual bool Probe(std::string_view bytes, int* rejected_at = nullptr) = 0;
 
+  // Undo the last `bytes` committed bytes: afterwards the checker is exactly as it was
+  // before they were appended. 0 does nothing. Throws std::invalid_argument if `bytes` is
+  // negative or more than CommittedBytes().
+  virtual void Rollback(int bytes) = 0;
+
   // May the program end here?
   virtual bool CanStop() const = 0;
 

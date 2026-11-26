@@ -63,6 +63,11 @@ class PrefixChecker : public Checker {
   // what it was before the call. Empty input returns true and changes nothing.
   bool Probe(std::string_view bytes, int* rejected_at = nullptr) override;
 
+  // Undo the last `bytes` committed bytes (each committed byte is one matcher step, so this
+  // is the matcher's own rollback). 0 does nothing; a negative count or more than
+  // CommittedBytes() throws std::invalid_argument and changes nothing.
+  void Rollback(int bytes) override;
+
   // May the program end here?
   bool CanStop() const override;
 

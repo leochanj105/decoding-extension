@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -167,6 +168,23 @@ static void TestProbeEmpty() {
         "probe of empty input: accepted, rejected_at = -1, nothing changes");
 }
 
+static void TestRollback() {
+  const PrefixChecker before = After("let ");
+  PrefixChecker c = After("let x");
+  c.Rollback(1);
+  check(SameState(c, before), "Rollback(1) after \"let x\": as after \"let \"");
+
+  PrefixChecker z = After("let ");
+  z.Rollback(0);
+  check(SameState(z, before), "Rollback(0): nothing changes");
+
+  bool negative = false, too_many = false;
+  try { z.Rollback(-1); } catch (const std::invalid_argument&) { negative = true; }
+  try { z.Rollback(5); } catch (const std::invalid_argument&) { too_many = true; }
+  check(negative && too_many && SameState(z, before),
+        "Rollback(-1) and Rollback(5) with 4 bytes committed: throw, nothing changes");
+}
+
 int main() {
   TestNoMasks();
   TestAccept();
@@ -180,6 +198,7 @@ int main() {
   TestProbeSplitUtf8();
   TestRepeatedProbes();
   TestProbeEmpty();
+  TestRollback();
   printf("%d failure(s)\n", failures);
   return failures == 0 ? 0 : 1;
 }

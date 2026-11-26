@@ -1,6 +1,7 @@
 #include "prefix_checker.h"
 
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 namespace harness {
@@ -44,6 +45,15 @@ bool PrefixChecker::Probe(std::string_view bytes, int* rejected_at) {
   if (!Advance(bytes, rejected_at)) return false;
   if (!bytes.empty()) matcher_.Rollback(static_cast<int>(bytes.size()));
   return true;
+}
+
+void PrefixChecker::Rollback(int bytes) {
+  if (bytes < 0 || bytes > committed_bytes_)
+    throw std::invalid_argument("Rollback: " + std::to_string(bytes) + " bytes, but " +
+                                std::to_string(committed_bytes_) + " are committed");
+  if (bytes == 0) return;
+  matcher_.Rollback(bytes);
+  committed_bytes_ -= bytes;
 }
 
 bool PrefixChecker::CanStop() const { return matcher_.IsCompleted(); }
