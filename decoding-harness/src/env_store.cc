@@ -105,6 +105,24 @@ int32_t LookUpField(EnvStore* store, const FieldTable* fields, Checking checking
   return store->Add(std::move(expecting));
 }
 
+// shorthand_field: `name` is both the field and its value. It must be a field of the struct
+// being built and a visible variable; when both types are known, they must be equal.
+int32_t CheckShorthandField(const EnvStore& store, const FieldTable* fields, int32_t env, const std::string& name) {
+  if (fields == nullptr) return env;
+  const EnvState& current = store.Get(env);
+  if (!current.current_struct) return xgrammar::kRejectCompletion;
+  auto it = fields->find(*current.current_struct);
+  if (it == fields->end()) return xgrammar::kRejectCompletion;
+  auto field = it->second.find(name);
+  if (field == it->second.end()) return xgrammar::kRejectCompletion;
+  auto variable = current.names.find(name);
+  if (variable == current.names.end()) return xgrammar::kRejectCompletion;
+  Type declared = TypeFromName(field->second);
+  bool both_known = declared != Type::kUnknown && variable->second != Type::kUnknown;
+  if (both_known && declared != variable->second) return xgrammar::kRejectCompletion;
+  return env;
+}
+
 // field: an explicit field's value must have the declared type, when that type is bool or
 // i32 (other types are not checked yet). Shorthand fields set no expected type.
 int32_t CompleteField(EnvStore* store, int32_t env) {
@@ -195,6 +213,7 @@ OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTabl
     if (rule == "record_name") return LookUpConstructor(store, constructors, fields, env, text);
     if (rule == "field_label") return LookUpField(store, fields, checking, env, text);
     if (checking == Checking::kTypes && rule == "field") return CompleteField(store, env);
+    if (checking == Checking::kTypes && rule == "shorthand_field") return CheckShorthandField(*store, fields, env, text);
     if (rule == "record") return EndRecord(store, fields, env);
     if (rule == "binder") return BeginDeclaration(store, env, text);
     if (rule == "let_stmt") return CompleteDeclaration(store, env, checking);

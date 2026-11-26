@@ -109,8 +109,10 @@ OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = 
 //   field_label   as in CheckSymbols; also records the field's declared type, as
 //                 expected_field_type.
 //   field         an explicit field whose declared type is bool or i32 is rejected unless
-//                 its value's type (expr_type) equals it. Fields of other declared types,
-//                 and shorthand fields, are not checked yet.
+//                 its value's type (expr_type) equals it. Fields of other declared types
+//                 are not checked yet.
+//   shorthand_field  with `fields`, the name must be a field of current_struct and a
+//                 visible variable, and when both types are known they must be equal.
 // With `methods`, zero-argument calls x.m() are typed by their receiver:
 //   variable_use  also records the variable's type, as variable_type.
 //   method_name   m is looked up for the receiver's type: if that type is known and has

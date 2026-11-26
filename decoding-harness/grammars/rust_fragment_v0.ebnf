@@ -38,7 +38,7 @@ record_name[on_complete] ::= identifier | "Self"
 fields ::= "" | field ws field_tail
 field[on_complete] ::= field_label ws ":" ws expr | shorthand_field
 field_label[on_complete] ::= identifier
-shorthand_field ::= identifier
+shorthand_field[on_complete] ::= identifier
 field_tail ::= "" | "," ws | "," ws field ws field_tail
 
 # ASCII only; the standalone "_" is not an identifier.

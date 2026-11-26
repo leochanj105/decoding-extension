@@ -143,6 +143,47 @@ static void TestUnknownMethod() {
   CHECK(rejected_at == 35);
 }
 
+// Shorthand fields `Self { name }`: name must be a field of BitWriter and a visible variable
+// of the field's type. The variables are given as the starting environment (a typed let
+// supports only bool and i32 so far). The '}' or space after the name is refused (the
+// space is still accepted when the name could begin an explicit `name: value` field).
+
+// len is a field of type usize, and the local len is a usize.
+static void TestShorthandOfDeclaredType() {
+  harness::EnvStore store = harness::EnvStore::Typed({{"len", harness::Type{"usize"}}});
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  CHECK(checker.TryAppend("{ Self { len } }"));
+  CHECK(checker.CanStop());
+}
+
+// The local len is a bool, not a usize: the '}' is refused (offset 13).
+static void TestShorthandOfOtherType() {
+  harness::EnvStore store = harness::EnvStore::Typed({{"len", harness::Type::kBool}});
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { len } }", &rejected_at));
+  CHECK(rejected_at == 13);
+}
+
+// There is no local len: the '}' is refused (offset 13).
+static void TestShorthandWithoutVariable() {
+  harness::EnvStore store = harness::EnvStore::Typed({{"output", harness::Type{"Option<&'a mut [u8]>"}}});
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { len } }", &rejected_at));
+  CHECK(rejected_at == 13);
+}
+
+// flag is a local bool but not a field of BitWriter, as shorthand or as a label: nothing can
+// follow it, so the space after it is refused (offset 13).
+static void TestShorthandNotAField() {
+  harness::EnvStore store = harness::EnvStore::Typed({{"flag", harness::Type::kBool}});
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { flag } }", &rejected_at));
+  CHECK(rejected_at == 13);
+}
+
 int main() {
   TestKnownField();
   TestUnknownField();
@@ -154,6 +195,10 @@ int main() {
   TestMethodOfReceiverType();
   TestMethodOfOtherType();
   TestUnknownMethod();
+  TestShorthandOfDeclaredType();
+  TestShorthandOfOtherType();
+  TestShorthandWithoutVariable();
+  TestShorthandNotAField();
   printf("%d failure(s)\n", failures);
   return failures == 0 ? 0 : 1;
 }
