@@ -184,6 +184,35 @@ static void TestShorthandNotAField() {
   CHECK(rejected_at == 13);
 }
 
+// The literal 0 takes its type from context: it fits cur_bit, a usize field. A bool, or
+// a variable of another integer type, does not.
+
+static void TestUsizeFieldFromZero() {
+  harness::EnvStore store = harness::EnvStore::Typed(kTypedParameters);
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  CHECK(checker.TryAppend("{ Self { cur_bit: 0 } }"));
+  CHECK(checker.CanStop());
+}
+
+// true is a bool; nothing can follow it here, so the space after it is refused (offset 22).
+static void TestUsizeFieldFromBool() {
+  harness::EnvStore store = harness::EnvStore::Typed(kTypedParameters);
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { cur_bit: true } }", &rejected_at));
+  CHECK(rejected_at == 22);
+}
+
+// i keeps its declared type i32, not usize. The space after i is still accepted (i could
+// be a method receiver), so the '}' is refused (offset 20).
+static void TestUsizeFieldFromI32Variable() {
+  harness::EnvStore store = harness::EnvStore::Typed(kTypedParameters);
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { cur_bit: i } }", &rejected_at));
+  CHECK(rejected_at == 20);
+}
+
 int main() {
   TestKnownField();
   TestUnknownField();
@@ -199,6 +228,9 @@ int main() {
   TestShorthandOfOtherType();
   TestShorthandWithoutVariable();
   TestShorthandNotAField();
+  TestUsizeFieldFromZero();
+  TestUsizeFieldFromBool();
+  TestUsizeFieldFromI32Variable();
   printf("%d failure(s)\n", failures);
   return failures == 0 ? 0 : 1;
 }

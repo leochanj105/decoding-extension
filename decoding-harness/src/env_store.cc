@@ -123,14 +123,23 @@ int32_t CheckShorthandField(const EnvStore& store, const FieldTable* fields, int
   return env;
 }
 
-// field: an explicit field's value must have the declared type, when that type is bool or
-// i32 (other types are not checked yet). Shorthand fields set no expected type.
+// Whether a value of type `actual` may be used where `expected` is required: the same type,
+// or the integer literal 0 where an integer type is expected.
+bool Compatible(const Type& expected, const std::optional<Type>& actual) {
+  if (!actual) return false;
+  if (*actual == expected) return true;
+  return *actual == Type::kIntegerLiteral && (expected == Type::kI32 || expected == Type::kUsize);
+}
+
+// field: an explicit field's value must be compatible with the declared type, when that
+// type is bool, i32 or usize (other types are not checked yet). Shorthand fields set no
+// expected type.
 int32_t CompleteField(EnvStore* store, int32_t env) {
   const EnvState& current = store->Get(env);
   if (!current.expected_field_type) return env;
   Type expected = *current.expected_field_type;
-  bool checked = expected == Type::kBool || expected == Type::kI32;
-  if (checked && current.expr_type != expected) return xgrammar::kRejectCompletion;
+  bool checked = expected == Type::kBool || expected == Type::kI32 || expected == Type::kUsize;
+  if (checked && !Compatible(expected, current.expr_type)) return xgrammar::kRejectCompletion;
   EnvState done = current;
   done.expected_field_type = std::nullopt;
   return store->Add(std::move(done));
@@ -162,6 +171,7 @@ bool IsDigits(const std::string& text) {
 // is a whole expression, so a name here is exactly a variable use.
 Type ExpressionType(const EnvState& env, const std::string& text) {
   if (text == "true" || text == "false") return Type::kBool;
+  if (text == "0") return Type::kIntegerLiteral;  // typed by context
   if (IsDigits(text)) return Type::kI32;
   auto it = env.names.find(text);
   if (it != env.names.end()) return it->second;
@@ -189,7 +199,7 @@ int32_t CompleteDeclaration(EnvStore* store, int32_t env, Checking checking) {
   Type type = Type::kUnknown;
   if (checking == Checking::kTypes) {
     bool supported = before.annotation == Type::kBool || before.annotation == Type::kI32;
-    if (!supported || before.expr_type != before.annotation) return xgrammar::kRejectCompletion;
+    if (!supported || !Compatible(*before.annotation, before.expr_type)) return xgrammar::kRejectCompletion;
     type = *before.annotation;
   }
   EnvState after = before;

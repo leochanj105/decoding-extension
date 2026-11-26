@@ -19,17 +19,21 @@
 namespace harness {
 
 // A type, named as written in the prompt: "bool", "usize", "Option<&'a mut [u8]>", ...
-// An empty name is kUnknown. Typed lets and field values are checked only for bool and i32;
-// other named types are used to look up methods.
+// An empty name is kUnknown. kIntegerLiteral is the type of the bare literal 0, which
+// takes its type from context: it is accepted where i32 or usize is expected. Typed lets
+// are checked for bool and i32, field values for bool, i32 and usize; other named types
+// are used to look up methods.
 struct Type {
   std::string name;
   bool operator==(const Type& other) const { return name == other.name; }
   bool operator!=(const Type& other) const { return name != other.name; }
-  static const Type kUnknown, kBool, kI32;
+  static const Type kUnknown, kBool, kI32, kUsize, kIntegerLiteral;
 };
 inline const Type Type::kUnknown{""};
 inline const Type Type::kBool{"bool"};
 inline const Type Type::kI32{"i32"};
+inline const Type Type::kUsize{"usize"};
+inline const Type Type::kIntegerLiteral{"{integer}"};
 
 // What is visible at a point of the program, plus what the unfinished let statement has
 // collected so far.
@@ -102,15 +106,17 @@ OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = 
 //   binder        a new record: the same names, pending = the name, nothing collected.
 //   type_name     a new record with annotation = bool, i32 or kUnknown.
 //   expr          the record with expr_type = the expression's type: true/false bool,
-//                 plain digits i32, a name its variable's type, anything else kUnknown.
-//   let_stmt      rejected unless annotation is bool or i32 and expr_type equals it;
-//                 otherwise a new record with names plus pending: annotation.
+//                 0 kIntegerLiteral, other plain digits i32, a name its variable's type,
+//                 anything else kUnknown.
+//   let_stmt      rejected unless annotation is bool or i32 and expr_type is compatible
+//                 with it (equal, or 0 for i32); otherwise a new record with names plus
+//                 pending: annotation.
 //   record_name, record   as in CheckSymbols.
 //   field_label   as in CheckSymbols; also records the field's declared type, as
 //                 expected_field_type.
-//   field         an explicit field whose declared type is bool or i32 is rejected unless
-//                 its value's type (expr_type) equals it. Fields of other declared types
-//                 are not checked yet.
+//   field         an explicit field whose declared type is bool, i32 or usize is rejected
+//                 unless its value's type (expr_type) is compatible with it (equal, or 0
+//                 for i32 and usize). Fields of other declared types are not checked yet.
 //   shorthand_field  with `fields`, the name must be a field of current_struct and a
 //                 visible variable, and when both types are known they must be equal.
 // With `methods`, zero-argument calls x.m() are typed by their receiver:
