@@ -31,7 +31,7 @@ not_expr ::= "!" ws expr
 paren_expr ::= "(" ws expr ws ")"
 variable_use[on_complete] ::= identifier
 method_call ::= variable_use ws "." ws method_name ws "(" ws ")"
-method_name ::= identifier
+method_name[on_complete] ::= identifier
 
 record[on_complete] ::= record_name ws "{" ws fields "}"
 record_name[on_complete] ::= identifier | "Self"

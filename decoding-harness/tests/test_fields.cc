@@ -111,6 +111,38 @@ static void TestFieldValueOfOtherType() {
   CHECK(rejected_at == 23);
 }
 
+// Method calls x.m(): x is looked up in the environment, m on x's type. The BitWriter::new
+// parameters and the one method needed here, from the prompt.
+static const std::map<std::string, harness::Type> kBitWriterParameters = {
+    {"output", harness::Type{"Option<&'a mut [u8]>"}}, {"len", harness::Type{"usize"}}};
+static const harness::MethodTable kMethods = {{{"Option<&'a mut [u8]>", "is_none"}, "bool"}};
+
+// output is an Option<&'a mut [u8]>, whose is_none() returns bool, as count_only requires.
+static void TestMethodOfReceiverType() {
+  harness::EnvStore store = harness::EnvStore::Typed(kBitWriterParameters);
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields, &kMethods));
+  CHECK(checker.TryAppend("{ Self { count_only: output.is_none() } }"));
+  CHECK(checker.CanStop());
+}
+
+// len is a usize, which has no is_none: the '(' after the method name is refused (offset 32).
+static void TestMethodOfOtherType() {
+  harness::EnvStore store = harness::EnvStore::Typed(kBitWriterParameters);
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields, &kMethods));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { count_only: len.is_none() } }", &rejected_at));
+  CHECK(rejected_at == 32);
+}
+
+// Option<&'a mut [u8]> has no method unknown: the '(' is refused (offset 35).
+static void TestUnknownMethod() {
+  harness::EnvStore store = harness::EnvStore::Typed(kBitWriterParameters);
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields, &kMethods));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { count_only: output.unknown() } }", &rejected_at));
+  CHECK(rejected_at == 35);
+}
+
 int main() {
   TestKnownField();
   TestUnknownField();
@@ -119,6 +151,9 @@ int main() {
   TestNoFieldTable();
   TestFieldValueOfDeclaredType();
   TestFieldValueOfOtherType();
+  TestMethodOfReceiverType();
+  TestMethodOfOtherType();
+  TestUnknownMethod();
   printf("%d failure(s)\n", failures);
   return failures == 0 ? 0 : 1;
 }

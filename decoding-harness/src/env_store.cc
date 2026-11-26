@@ -35,9 +35,29 @@ namespace {
 
 enum class Checking { kSymbols, kTypes };
 
-// variable_use: the name must be visible (a pending declaration is not).
-int32_t LookUpVariable(const EnvStore& store, int32_t env, const std::string& name) {
-  return store.Get(env).names.count(name) > 0 ? env : xgrammar::kRejectCompletion;
+// variable_use: the name must be visible (a pending declaration is not). When methods are
+// checked, its type is recorded: it may be a method call's receiver.
+int32_t LookUpVariable(EnvStore* store, const MethodTable* methods, int32_t env, const std::string& name) {
+  const EnvState& current = store->Get(env);
+  auto it = current.names.find(name);
+  if (it == current.names.end()) return xgrammar::kRejectCompletion;
+  if (methods == nullptr) return env;
+  EnvState used = current;
+  used.variable_type = it->second;
+  return store->Add(std::move(used));
+}
+
+// method_name: look the method up on the receiver's type (the variable just used). A known
+// receiver type without this method is rejected; an unknown one leaves the call untyped.
+int32_t LookUpMethod(EnvStore* store, const MethodTable* methods, int32_t env, const std::string& name) {
+  if (methods == nullptr) return env;
+  const EnvState& current = store->Get(env);
+  if (!current.variable_type || *current.variable_type == Type::kUnknown) return env;
+  auto it = methods->find({current.variable_type->name, name});
+  if (it == methods->end()) return xgrammar::kRejectCompletion;
+  EnvState called = current;
+  called.call_type = Type{it->second};
+  return store->Add(std::move(called));
 }
 
 // binder: remember the declared name for this let; nothing collected for it yet.
@@ -65,10 +85,8 @@ int32_t LookUpConstructor(EnvStore* store, const ConstructorTable* constructors,
   return store->Add(std::move(building));
 }
 
-// A type as written in an annotation or a field table; only bool and i32 are known.
-Type TypeFromName(const std::string& name) {
-  return name == "bool" ? Type::kBool : name == "i32" ? Type::kI32 : Type::kUnknown;
-}
+// A type as written in an annotation or a field table.
+Type TypeFromName(const std::string& name) { return Type{name}; }
 
 // field_label: the label must be a field of the struct being built. When checking types,
 // the field's declared type becomes the expected type of its value.
@@ -132,13 +150,16 @@ Type ExpressionType(const EnvState& env, const std::string& text) {
   return Type::kUnknown;  // a compound expression, a suffixed literal, None, ...
 }
 
-// expr: the type of the expression just completed (unchanged id if already recorded).
+// expr: the type of the expression just completed (unchanged id if already recorded). An
+// expression that is a method call takes the call's return type, which is then consumed.
 int32_t RecordExpressionType(EnvStore* store, int32_t env, const std::string& text) {
   const EnvState& current = store->Get(env);
   Type type = ExpressionType(current, text);
-  if (current.expr_type == type) return env;
+  if (type == Type::kUnknown && current.call_type) type = *current.call_type;
+  if (current.expr_type == type && !current.call_type) return env;
   EnvState typed = current;
   typed.expr_type = type;
+  typed.call_type = std::nullopt;
   return store->Add(std::move(typed));
 }
 
@@ -164,12 +185,13 @@ int32_t CompleteDeclaration(EnvStore* store, int32_t env, Checking checking) {
 // The OnComplete callback: dispatch each hooked rule to its step. Without type checking,
 // type_name and expr keep their id.
 OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTable* constructors,
-                       const FieldTable* fields) {
+                       const FieldTable* fields, const MethodTable* methods) {
   if (fields != nullptr && constructors == nullptr)
     throw std::invalid_argument("a field table needs a constructor table to resolve struct names");
-  return [store, checking, constructors, fields](const std::string& rule, const std::string& text, int64_t,
-                                                 int64_t, int32_t env) {
-    if (rule == "variable_use") return LookUpVariable(*store, env, text);
+  return [store, checking, constructors, fields, methods](const std::string& rule, const std::string& text,
+                                                          int64_t, int64_t, int32_t env) {
+    if (rule == "variable_use") return LookUpVariable(store, methods, env, text);
+    if (rule == "method_name") return LookUpMethod(store, methods, env, text);
     if (rule == "record_name") return LookUpConstructor(store, constructors, fields, env, text);
     if (rule == "field_label") return LookUpField(store, fields, checking, env, text);
     if (checking == Checking::kTypes && rule == "field") return CompleteField(store, env);
@@ -185,11 +207,12 @@ OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTabl
 }  // namespace
 
 OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors, const FieldTable* fields) {
-  return MakeChecker(store, Checking::kSymbols, constructors, fields);
+  return MakeChecker(store, Checking::kSymbols, constructors, fields, nullptr);
 }
 
-OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors, const FieldTable* fields) {
-  return MakeChecker(store, Checking::kTypes, constructors, fields);
+OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors, const FieldTable* fields,
+                      const MethodTable* methods) {
+  return MakeChecker(store, Checking::kTypes, constructors, fields, methods);
 }
 
 }  // namespace harness

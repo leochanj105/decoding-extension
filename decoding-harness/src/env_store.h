@@ -18,8 +18,18 @@
 
 namespace harness {
 
-// The types the type checker knows. kUnknown is everything else (usize, Self, ...).
-enum class Type { kUnknown, kBool, kI32 };
+// A type, named as written in the prompt: "bool", "usize", "Option<&'a mut [u8]>", ...
+// An empty name is kUnknown. Typed lets and field values are checked only for bool and i32;
+// other named types are used to look up methods.
+struct Type {
+  std::string name;
+  bool operator==(const Type& other) const { return name == other.name; }
+  bool operator!=(const Type& other) const { return name != other.name; }
+  static const Type kUnknown, kBool, kI32;
+};
+inline const Type Type::kUnknown{""};
+inline const Type Type::kBool{"bool"};
+inline const Type Type::kI32{"i32"};
 
 // What is visible at a point of the program, plus what the unfinished let statement has
 // collected so far.
@@ -30,6 +40,8 @@ struct EnvState {
   std::optional<Type> expr_type;       // type of the last completed expression
   std::optional<std::string> current_struct;  // struct of the literal being built, if any
   std::optional<Type> expected_field_type;    // declared type of the explicit field being built
+  std::optional<Type> variable_type;          // type of the last completed variable use
+  std::optional<Type> call_type;              // return type of the method call just completed
 };
 
 // Environment id -> immutable EnvState.
@@ -59,6 +71,10 @@ using ConstructorTable = std::map<std::string, std::string>;
 // BitWriter: output: Option<&'a mut [u8]>, len: usize, cur_bit: usize, count_only: bool.
 // Only field names are checked so far; the types are kept for later.
 using FieldTable = std::map<std::string, std::map<std::string, std::string>>;
+
+// (receiver type, method name) -> return type, for zero-argument methods, e.g.
+// {("Option<&'a mut [u8]>", "is_none"): "bool"}.
+using MethodTable = std::map<std::pair<std::string, std::string>, std::string>;
 
 // The OnComplete callback for symbol checking (no types):
 //   variable_use  its text must be in names (pending is not visible); otherwise the
@@ -95,8 +111,14 @@ OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = 
 //   field         an explicit field whose declared type is bool or i32 is rejected unless
 //                 its value's type (expr_type) equals it. Fields of other declared types,
 //                 and shorthand fields, are not checked yet.
+// With `methods`, zero-argument calls x.m() are typed by their receiver:
+//   variable_use  also records the variable's type, as variable_type.
+//   method_name   m is looked up for the receiver's type: if that type is known and has
+//                 no method m, the completion is rejected; otherwise call_type = m's
+//                 return type.
+//   expr          an expression that is a method call gets call_type as its type.
 //   other rules   the id is unchanged.
 OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors = nullptr,
-                      const FieldTable* fields = nullptr);
+                      const FieldTable* fields = nullptr, const MethodTable* methods = nullptr);
 
 }  // namespace harness
