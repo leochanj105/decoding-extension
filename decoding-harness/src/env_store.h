@@ -29,6 +29,7 @@ struct EnvState {
   std::optional<Type> annotation;      // its type annotation, once type_name completes
   std::optional<Type> expr_type;       // type of the last completed expression
   std::optional<std::string> current_struct;  // struct of the literal being built, if any
+  std::optional<Type> expected_field_type;    // declared type of the explicit field being built
 };
 
 // Environment id -> immutable EnvState.
@@ -88,7 +89,12 @@ OnComplete CheckSymbols(EnvStore* store, const ConstructorTable* constructors = 
 //                 plain digits i32, a name its variable's type, anything else kUnknown.
 //   let_stmt      rejected unless annotation is bool or i32 and expr_type equals it;
 //                 otherwise a new record with names plus pending: annotation.
-//   record_name, field_label, record   as in CheckSymbols.
+//   record_name, record   as in CheckSymbols.
+//   field_label   as in CheckSymbols; also records the field's declared type, as
+//                 expected_field_type.
+//   field         an explicit field whose declared type is bool or i32 is rejected unless
+//                 its value's type (expr_type) equals it. Fields of other declared types,
+//                 and shorthand fields, are not checked yet.
 //   other rules   the id is unchanged.
 OnComplete CheckTypes(EnvStore* store, const ConstructorTable* constructors = nullptr,
                       const FieldTable* fields = nullptr);

@@ -65,14 +65,39 @@ int32_t LookUpConstructor(EnvStore* store, const ConstructorTable* constructors,
   return store->Add(std::move(building));
 }
 
-// field_label: the label must be a field of the struct being built.
-int32_t LookUpField(const EnvStore& store, const FieldTable* fields, int32_t env, const std::string& label) {
+// A type as written in an annotation or a field table; only bool and i32 are known.
+Type TypeFromName(const std::string& name) {
+  return name == "bool" ? Type::kBool : name == "i32" ? Type::kI32 : Type::kUnknown;
+}
+
+// field_label: the label must be a field of the struct being built. When checking types,
+// the field's declared type becomes the expected type of its value.
+int32_t LookUpField(EnvStore* store, const FieldTable* fields, Checking checking, int32_t env,
+                    const std::string& label) {
   if (fields == nullptr) return env;
-  const EnvState& current = store.Get(env);
+  const EnvState& current = store->Get(env);
   if (!current.current_struct) return xgrammar::kRejectCompletion;
   auto it = fields->find(*current.current_struct);
-  if (it == fields->end() || it->second.count(label) == 0) return xgrammar::kRejectCompletion;
-  return env;
+  if (it == fields->end()) return xgrammar::kRejectCompletion;
+  auto field = it->second.find(label);
+  if (field == it->second.end()) return xgrammar::kRejectCompletion;
+  if (checking != Checking::kTypes) return env;
+  EnvState expecting = current;
+  expecting.expected_field_type = TypeFromName(field->second);
+  return store->Add(std::move(expecting));
+}
+
+// field: an explicit field's value must have the declared type, when that type is bool or
+// i32 (other types are not checked yet). Shorthand fields set no expected type.
+int32_t CompleteField(EnvStore* store, int32_t env) {
+  const EnvState& current = store->Get(env);
+  if (!current.expected_field_type) return env;
+  Type expected = *current.expected_field_type;
+  bool checked = expected == Type::kBool || expected == Type::kI32;
+  if (checked && current.expr_type != expected) return xgrammar::kRejectCompletion;
+  EnvState done = current;
+  done.expected_field_type = std::nullopt;
+  return store->Add(std::move(done));
 }
 
 // record: the literal is finished; a later, separate literal may start.
@@ -86,7 +111,7 @@ int32_t EndRecord(EnvStore* store, const FieldTable* fields, int32_t env) {
 // type_name: the let's annotation.
 int32_t RecordAnnotation(EnvStore* store, int32_t env, const std::string& type_name) {
   EnvState annotated = store->Get(env);
-  annotated.annotation = type_name == "bool" ? Type::kBool : type_name == "i32" ? Type::kI32 : Type::kUnknown;
+  annotated.annotation = TypeFromName(type_name);
   return store->Add(std::move(annotated));
 }
 
@@ -146,7 +171,8 @@ OnComplete MakeChecker(EnvStore* store, Checking checking, const ConstructorTabl
                                                  int64_t, int32_t env) {
     if (rule == "variable_use") return LookUpVariable(*store, env, text);
     if (rule == "record_name") return LookUpConstructor(store, constructors, fields, env, text);
-    if (rule == "field_label") return LookUpField(*store, fields, env, text);
+    if (rule == "field_label") return LookUpField(store, fields, checking, env, text);
+    if (checking == Checking::kTypes && rule == "field") return CompleteField(store, env);
     if (rule == "record") return EndRecord(store, fields, env);
     if (rule == "binder") return BeginDeclaration(store, env, text);
     if (rule == "let_stmt") return CompleteDeclaration(store, env, checking);

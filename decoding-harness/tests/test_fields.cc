@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -87,12 +88,37 @@ static void TestNoFieldTable() {
   CHECK(checker.CanStop());
 }
 
+// Type checking: an explicit field's value must have the field's declared type (here bool
+// for count_only). Parameters: output, len (types not supported here) and i: i32.
+static const std::map<std::string, harness::Type> kTypedParameters = {
+    {"output", harness::Type::kUnknown}, {"len", harness::Type::kUnknown}, {"i", harness::Type::kI32}};
+
+// count_only is bool, and true is a bool.
+static void TestFieldValueOfDeclaredType() {
+  harness::EnvStore store = harness::EnvStore::Typed(kTypedParameters);
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  CHECK(checker.TryAppend("{ Self { count_only: true } }"));
+  CHECK(checker.CanStop());
+}
+
+// i is an i32, not a bool. The space after i is still accepted (i could be a method
+// receiver), so the '}' is refused (offset 23).
+static void TestFieldValueOfOtherType() {
+  harness::EnvStore store = harness::EnvStore::Typed(kTypedParameters);
+  PrefixChecker checker(kRust, "root", harness::CheckTypes(&store, &kConstructors, &kFields));
+  int rejected_at = -1;
+  CHECK(!checker.TryAppend("{ Self { count_only: i } }", &rejected_at));
+  CHECK(rejected_at == 23);
+}
+
 int main() {
   TestKnownField();
   TestUnknownField();
   TestNestedLiteral();
   TestSuccessiveLiterals();
   TestNoFieldTable();
+  TestFieldValueOfDeclaredType();
+  TestFieldValueOfOtherType();
   printf("%d failure(s)\n", failures);
   return failures == 0 ? 0 : 1;
 }
