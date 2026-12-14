@@ -94,6 +94,36 @@ class Eq:
     right: Any
 
 
+# Summary-only expressions: produced by the summary compiler (summary.py), never written in
+# rule semantics.
+
+
+@dataclass(frozen=True)
+class LeafText:
+    """The matched text of a lexical leaf, at this child-label path relative to the summary's
+    own rule, e.g. ("n",) or ("v", "n"). A summary's symbolic input: its value is supplied
+    when the summary is evaluated."""
+
+    path: tuple
+
+
+@dataclass(frozen=True)
+class Concat:
+    """The concatenation of string parts, left to right: a summary's text expression."""
+
+    parts: tuple
+
+
+@dataclass(frozen=True)
+class LetIn:
+    """Evaluates value once, then body with name bound to it. The binding is visible only in
+    body (lexical scope)."""
+
+    name: str
+    value: Any
+    body: Any
+
+
 # Statements
 
 
@@ -122,7 +152,8 @@ class RuleSemantics:
 
 @dataclass(frozen=True)
 class TextOnly:
-    """A leaf rule with no children and no checks; a parent can read its matched text."""
+    """The semantics of a lexical leaf (LEXICAL in the grammar): no checks; a parent can read
+    its matched text."""
 
 
 TEXT_ONLY = TextOnly()
@@ -145,6 +176,8 @@ def _check_expr(expr, temporaries, labels, where):
         else:
             raise IRError(f"{where}: {expr.name!r} is not in scope")
         return
+    if isinstance(expr, (LeafText, LetIn, Concat)):
+        raise IRError(f"{where}: {type(expr).__name__} is produced by the summary compiler, not written in rules")
     if isinstance(expr, Tuple):
         parts = expr.items
     elif isinstance(expr, (HasKey, Lookup)):
@@ -161,14 +194,21 @@ def _check_expr(expr, temporaries, labels, where):
 
 def validate(grammar, semantics_by_rule):
     """Raises IRError unless the grammar metadata and the semantics fit together:
-    - every grammar rule, and every child rule, has registered semantics, and every
-      registered rule is in the grammar;
+    - every rule is LEXICAL or a tuple of Child / Literal parts, and every child rule is in
+      the grammar;
+    - every grammar rule has registered semantics, and every registered rule is in the
+      grammar; a rule is TEXT_ONLY exactly when it is LEXICAL;
     - within a rule, labels are distinct and not the reserved "env";
-    - TEXT_ONLY rules have no children;
     - a completion uses only env, the rule's children (their text), and earlier Let
       temporaries, and binds each temporary name once (not a label or "env")."""
-    for rule, children in grammar.items():
-        for child in children:
+    from .grammar import Child, Literal, children, is_lexical  # grammar.py imports IRError
+
+    for rule, entry in grammar.items():
+        if is_lexical(grammar, rule):
+            continue
+        if not isinstance(entry, tuple) or not all(isinstance(p, (Child, Literal)) for p in entry):
+            raise IRError(f"rule {rule!r}: not LEXICAL or a tuple of Child / Literal parts")
+        for child in children(grammar, rule):
             if child.rule not in grammar:
                 raise IRError(f"rule {rule!r}: child rule {child.rule!r} is not in the grammar")
     for rule in set(grammar) | set(semantics_by_rule):
@@ -178,12 +218,12 @@ def validate(grammar, semantics_by_rule):
             raise IRError(f"rule {rule!r} has no registered semantics")
 
     for rule, semantics in semantics_by_rule.items():
-        labels = [child.label for child in grammar[rule]]
+        labels = [child.label for child in children(grammar, rule)]
         if ENV in labels or len(set(labels)) != len(labels):
             raise IRError(f"rule {rule!r}: a child label is repeated or reserved")
+        if isinstance(semantics, TextOnly) != is_lexical(grammar, rule):
+            raise IRError(f"rule {rule!r}: TEXT_ONLY semantics must go with exactly the LEXICAL rules")
         if isinstance(semantics, TextOnly):
-            if labels:
-                raise IRError(f"text-only rule {rule!r} has children")
             continue
         if not isinstance(semantics, RuleSemantics):
             raise IRError(f"rule {rule!r}: not RuleSemantics or TEXT_ONLY")

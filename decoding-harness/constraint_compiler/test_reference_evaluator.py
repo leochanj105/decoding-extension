@@ -8,7 +8,7 @@ import unittest
 
 from .evaluate import Accepted, EvalError, Occurrence, Rejected, evaluate
 from .field_chain import CHAIN, GRAMMAR, SEMANTICS
-from .grammar import Child
+from .grammar import LEXICAL, Child
 from .ir import (
     ENV,
     TEXT_ONLY,
@@ -140,7 +140,7 @@ class NoSilentSuccess(unittest.TestCase):
 
 
 # A tiny rule for checks of their own: pair ::= a:identifier b:identifier.
-PAIR_GRAMMAR = {"pair": (Child("a", "identifier"), Child("b", "identifier")), "identifier": ()}
+PAIR_GRAMMAR = {"pair": (Child("a", "identifier"), Child("b", "identifier")), "identifier": LEXICAL}
 
 
 def pair_semantics(completion=()):
@@ -186,7 +186,7 @@ class ReferenceScope(unittest.TestCase):
     def test_duplicate_labels(self):
         # Otherwise valid: the same definition with distinct labels validates.
         completion = (Require(Eq(Ref("a", "text"), Const("x"))),)
-        duplicate = {"pair": (Child("a", "identifier"), Child("a", "identifier")), "identifier": ()}
+        duplicate = {"pair": (Child("a", "identifier"), Child("a", "identifier")), "identifier": LEXICAL}
         with self.assertRaises(IRError):
             validate(duplicate, pair_semantics(completion))
         validate(PAIR_GRAMMAR, pair_semantics(completion))

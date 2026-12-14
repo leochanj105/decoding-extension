@@ -1,9 +1,12 @@
-"""Grammar metadata, kept separate from the constraint IR: for each rule, its labeled
-children in grammar order. Terminals (such as ".") are not children. This is written by
-hand; there is no grammar parser.
+"""Grammar metadata, kept separate from the constraint IR. Each rule maps either to LEXICAL
+(a lexical leaf: its text is matched by the lexer, and it has no children) or to its
+production: a tuple of parts in order, each a labeled Child or a Literal terminal. This is
+written by hand; there is no grammar parser.
 """
 
 from dataclasses import dataclass
+
+from .ir import IRError
 
 
 @dataclass(frozen=True)
@@ -12,4 +15,35 @@ class Child:
     rule: str
 
 
-# A grammar is a mapping: rule name -> tuple of Child, in grammar order.
+@dataclass(frozen=True)
+class Literal:
+    text: str  # a terminal string in a production, e.g. "."
+
+
+@dataclass(frozen=True)
+class Lexical:
+    """Marks a lexical leaf rule."""
+
+
+LEXICAL = Lexical()
+
+
+def _entry(grammar, rule):
+    if rule not in grammar:
+        raise IRError(f"rule {rule!r} is not in the grammar")
+    return grammar[rule]
+
+
+def is_lexical(grammar, rule):
+    return isinstance(_entry(grammar, rule), Lexical)
+
+
+def parts(grammar, rule):
+    """The production's parts in order; () for a lexical leaf."""
+    entry = _entry(grammar, rule)
+    return () if isinstance(entry, Lexical) else entry
+
+
+def children(grammar, rule):
+    """The production's Child parts, in order; () for a lexical leaf."""
+    return tuple(part for part in parts(grammar, rule) if isinstance(part, Child))

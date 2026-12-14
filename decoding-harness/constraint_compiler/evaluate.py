@@ -4,14 +4,18 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from .grammar import children
 from .ir import (
     ENV,
     And,
+    Concat,
     Const,
     Eq,
     HasKey,
+    LeafText,
     IRError,
     Let,
+    LetIn,
     Lookup,
     Or,
     Ref,
@@ -43,31 +47,42 @@ class Rejected:
     statement: int  # index of that Require in the occurrence's completion
 
 
-class _Child:
-    def __init__(self, text):
-        self.text = text
-
-
-def _bool(value, expr):
+def check_bool(value, expr):
     if not isinstance(value, bool):
         raise EvalError(f"{expr!r}: a condition is not a bool: {value!r}")
     return value
 
 
-def _eval(expr, env, temporaries, children):
+def eval_expr(expr, env, scope, text_of):
+    """Evaluates an expression. `scope` maps temporary names to values; `text_of` resolves a
+    matched-text reference: Ref(child, "text") in rule semantics, LeafText(path) in summaries.
+    Shared by the reference and summary evaluators."""
     if isinstance(expr, Const):
         return expr.value
     if isinstance(expr, Ref):
         if expr.name == ENV:
             return getattr(env, expr.attr)
         if expr.attr is not None:
-            return getattr(children[expr.name], expr.attr)
-        return temporaries[expr.name]
+            return text_of(expr)
+        return scope[expr.name]
+    if isinstance(expr, LeafText):
+        return text_of(expr)
+    if isinstance(expr, LetIn):
+        value = eval_expr(expr.value, env, scope, text_of)
+        return eval_expr(expr.body, env, {**scope, expr.name: value}, text_of)
     if isinstance(expr, Tuple):
-        return tuple(_eval(item, env, temporaries, children) for item in expr.items)
+        return tuple(eval_expr(item, env, scope, text_of) for item in expr.items)
+    if isinstance(expr, Concat):
+        pieces = []
+        for part in expr.parts:  # left to right, stopping at the first non-string part
+            piece = eval_expr(part, env, scope, text_of)
+            if not isinstance(piece, str):
+                raise EvalError(f"{expr!r}: a part is not a string: {piece!r}")
+            pieces.append(piece)
+        return "".join(pieces)
     if isinstance(expr, (HasKey, Lookup)):
-        table = _eval(expr.table, env, temporaries, children)
-        key = _eval(expr.key, env, temporaries, children)
+        table = eval_expr(expr.table, env, scope, text_of)
+        key = eval_expr(expr.key, env, scope, text_of)
         if not isinstance(table, Mapping):
             raise EvalError(f"{expr!r}: the table is not a mapping")
         if isinstance(expr, HasKey):
@@ -77,16 +92,16 @@ def _eval(expr, env, temporaries, children):
         return table[key]
     if isinstance(expr, And):
         for condition in expr.conditions:  # left to right, stop at the first false
-            if not _bool(_eval(condition, env, temporaries, children), expr):
+            if not check_bool(eval_expr(condition, env, scope, text_of), expr):
                 return False
         return True
     if isinstance(expr, Or):
         for condition in expr.conditions:  # left to right, stop at the first true
-            if _bool(_eval(condition, env, temporaries, children), expr):
+            if check_bool(eval_expr(condition, env, scope, text_of), expr):
                 return True
         return False
     if isinstance(expr, Eq):
-        return _eval(expr.left, env, temporaries, children) == _eval(expr.right, env, temporaries, children)
+        return eval_expr(expr.left, env, scope, text_of) == eval_expr(expr.right, env, scope, text_of)
     raise IRError(f"not an expression: {expr!r}")
 
 
@@ -94,26 +109,26 @@ def _evaluate(grammar, semantics_by_rule, env, occurrence, path):
     if occurrence.rule not in semantics_by_rule:
         raise IRError(f"rule {occurrence.rule!r} has no registered semantics")
     semantics = semantics_by_rule[occurrence.rule]
-    expected = sorted((child.label, child.rule) for child in grammar[occurrence.rule])
+    expected = sorted((child.label, child.rule) for child in children(grammar, occurrence.rule))
     given = sorted((label, child.rule) for label, child in occurrence.children.items())
     if expected != given:
         raise IRError(f"{occurrence.rule!r} occurrence has children {given}, expected {expected}")
     if isinstance(semantics, TextOnly):
         return Accepted()
 
-    children = {}
-    for child in grammar[occurrence.rule]:  # each child's own checks, in grammar order
-        child_occurrence = occurrence.children[child.label]
-        outcome = _evaluate(grammar, semantics_by_rule, env, child_occurrence, path + (child.label,))
+    for child in children(grammar, occurrence.rule):  # each child's own checks, in grammar order
+        outcome = _evaluate(grammar, semantics_by_rule, env, occurrence.children[child.label], path + (child.label,))
         if isinstance(outcome, Rejected):
             return outcome
-        children[child.label] = _Child(child_occurrence.text)
+
+    def text_of(ref):  # Ref(child, "text")
+        return occurrence.children[ref.name].text
 
     temporaries = {}  # this occurrence's own scope
     for i, statement in enumerate(semantics.completion):
         if isinstance(statement, Let):
-            temporaries[statement.name] = _eval(statement.expr, env, temporaries, children)
-        elif not _bool(_eval(statement.cond, env, temporaries, children), statement):  # Require
+            temporaries[statement.name] = eval_expr(statement.expr, env, temporaries, text_of)
+        elif not check_bool(eval_expr(statement.cond, env, temporaries, text_of), statement):  # Require
             return Rejected(path, i)
     return Accepted()
 
