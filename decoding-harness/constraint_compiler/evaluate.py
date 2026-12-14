@@ -9,6 +9,7 @@ from .grammar import children
 from .ir import (
     ENV,
     And,
+    Any,
     Concat,
     Const,
     Eq,
@@ -71,6 +72,8 @@ def eval_expr(expr, env, scope, text_of):
         return scope[expr.name]
     if isinstance(expr, (LeafText, Unknown)):
         return text_of(expr)
+    if isinstance(expr, Any):
+        raise NotImplementedError("evaluating Any (an existential over strings) is not supported yet")
     if isinstance(expr, Match):
         text = eval_expr(expr.text, env, scope, text_of)
         if not isinstance(text, str):

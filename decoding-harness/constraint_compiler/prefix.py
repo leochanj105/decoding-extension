@@ -17,7 +17,7 @@ necessarily succeeded. Nothing is evaluated here; Env remains a parameter of the
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any as TypingAny
 
 from .evaluate import check_bool, eval_expr
 from .grammar import Literal, is_lexical, lexical_pattern, parts
@@ -35,9 +35,9 @@ class PrefixState:
 @dataclass(frozen=True)
 class SuffixConstraint:
     unknowns: tuple  # Unknown, in grammar order
-    grammar_condition: Any  # the active leaf's and each future leaf's text match their patterns
-    semantic_condition: Any  # the summary's condition with every leaf's text substituted
-    suffix_text: Any  # the text still to be generated, as a text expression
+    grammar_condition: TypingAny  # the active leaf's and each future leaf's text match their patterns
+    semantic_condition: TypingAny  # the summary's condition with every leaf's text substituted
+    suffix_text: TypingAny  # the text still to be generated, as a text expression
 
 
 @dataclass(frozen=True)

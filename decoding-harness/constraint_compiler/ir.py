@@ -9,7 +9,7 @@ TEXT_ONLY (a leaf without children and without checks, such as identifier).
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Union
+from typing import Any as TypingAny, Union
 
 TypeId = int  # deliberately not a name
 
@@ -41,7 +41,7 @@ class Env:
 
 @dataclass(frozen=True)
 class Const:
-    value: Any
+    value: TypingAny
 
 
 @dataclass(frozen=True)
@@ -60,16 +60,16 @@ class Tuple:
 
 @dataclass(frozen=True)
 class HasKey:
-    table: Any  # expression evaluating to a mapping
-    key: Any  # expression
+    table: TypingAny  # expression evaluating to a mapping
+    key: TypingAny  # expression
 
 
 @dataclass(frozen=True)
 class Lookup:
     """table[key]. A missing key is an evaluation error, never a silent success."""
 
-    table: Any
-    key: Any
+    table: TypingAny
+    key: TypingAny
 
 
 @dataclass(frozen=True)
@@ -90,8 +90,8 @@ class Or:
 
 @dataclass(frozen=True)
 class Eq:
-    left: Any
-    right: Any
+    left: TypingAny
+    right: TypingAny
 
 
 # Summary-only expressions: produced by the summary compiler (summary.py), never written in
@@ -120,8 +120,8 @@ class LetIn:
     body (lexical scope)."""
 
     name: str
-    value: Any
-    body: Any
+    value: TypingAny
+    body: TypingAny
 
 
 # Prefix-only expressions: produced by prefixification (prefix.py), never written in rules.
@@ -142,7 +142,17 @@ class Match:
     """True iff the whole text matches the pattern (re.fullmatch), not merely a prefix."""
 
     pattern: str
-    text: Any
+    text: TypingAny
+
+
+@dataclass(frozen=True)
+class Any:
+    """True iff some assignment of finite strings (possibly empty) to the `bound` Unknowns
+    makes `condition` true. The bound Unknowns are local to this expression; the Env stays a
+    free input. Produced by compile_reachability; not evaluated yet."""
+
+    bound: tuple  # Unknowns
+    condition: TypingAny
 
 
 # Statements
@@ -153,14 +163,14 @@ class Let:
     """Binds a new temporary of this rule occurrence."""
 
     name: str
-    expr: Any
+    expr: TypingAny
 
 
 @dataclass(frozen=True)
 class Require:
     """The condition must be a bool; False rejects this completion."""
 
-    cond: Any
+    cond: TypingAny
 
 
 # Rules
@@ -197,7 +207,7 @@ def _check_expr(expr, temporaries, labels, where):
         else:
             raise IRError(f"{where}: {expr.name!r} is not in scope")
         return
-    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, Match)):
+    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, Match, Any)):
         raise IRError(f"{where}: {type(expr).__name__} is produced by the compiler, not written in rules")
     if isinstance(expr, Tuple):
         parts = expr.items
