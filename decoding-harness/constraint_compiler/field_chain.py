@@ -6,7 +6,7 @@
     identifier ::= [a-z]+
 """
 
-from .grammar import LEXICAL, Child, Literal
+from .grammar import Lexical, Child, Literal
 from .ir import (
     ENV,
     TEXT_ONLY,
@@ -29,7 +29,7 @@ GRAMMAR = {
     ),
     "variable_use": (Child("n", "identifier"),),
     "field_use": (Child("n", "identifier"),),
-    "identifier": LEXICAL,
+    "identifier": Lexical("[a-z]+"),
 }
 
 VARIABLES = Ref(ENV, "variables")

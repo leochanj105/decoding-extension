@@ -8,7 +8,7 @@ import unittest
 
 from .evaluate import Accepted, EvalError, Occurrence, evaluate, eval_expr
 from .field_chain import GRAMMAR, SEMANTICS
-from .grammar import LEXICAL, Child, Literal, is_lexical, children
+from .grammar import Lexical, Child, Literal, is_lexical, children
 from .ir import (
     ENV,
     TEXT_ONLY,
@@ -83,7 +83,7 @@ def pair(a, b):
 DOTTED_GRAMMAR = {
     "lookup_dotted": (Literal("("), Child("d", "dotted"), Literal(")")),
     "dotted": (Child("a", "identifier"), Literal("."), Child("b", "identifier")),
-    "identifier": LEXICAL,
+    "identifier": Lexical("[a-z]+"),
 }
 DOTTED_SEMANTICS = {
     "lookup_dotted": RuleSemantics((Require(HasKey(VARIABLES, Ref("d", "text"))),)),
@@ -138,7 +138,7 @@ class TextComposition(unittest.TestCase):
             "kw": (Literal("let"),),
             "empty": (),
             "wrapped": (Child("k", "kw"),),
-            "identifier": LEXICAL,
+            "identifier": Lexical("[a-z]+"),
         }
         semantics = {"kw": RuleSemantics(()), "empty": RuleSemantics(()), "wrapped": RuleSemantics(()),
                      "identifier": TEXT_ONLY}
@@ -232,7 +232,7 @@ class AgreesWithReference(unittest.TestCase):
 TWIN_GRAMMAR = {
     "twin": (Child("l", "typed"), Literal("."), Child("r", "typed")),
     "typed": (Child("n", "identifier"),),
-    "identifier": LEXICAL,
+    "identifier": Lexical("[a-z]+"),
 }
 TWIN_SEMANTICS = {
     "twin": RuleSemantics((
@@ -261,7 +261,7 @@ class SameTemporaryNames(unittest.TestCase):
                 self.assertEqual(reference_outcome(TWIN_GRAMMAR, TWIN_SEMANTICS, ENV_D, occurrence), outcome)
 
 
-GUARD_GRAMMAR = {"guard": (Child("a", "identifier"),), "identifier": LEXICAL}
+GUARD_GRAMMAR = {"guard": (Child("a", "identifier"),), "identifier": Lexical("[a-z]+")}
 
 
 def guard_outcome(completion, text, env=ENV_A):

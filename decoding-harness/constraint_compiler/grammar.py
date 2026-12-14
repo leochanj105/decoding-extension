@@ -1,7 +1,7 @@
-"""Grammar metadata, kept separate from the constraint IR. Each rule maps either to LEXICAL
-(a lexical leaf: its text is matched by the lexer, and it has no children) or to its
-production: a tuple of parts in order, each a labeled Child or a Literal terminal. This is
-written by hand; there is no grammar parser.
+"""Grammar metadata, kept separate from the constraint IR. Each rule maps either to
+Lexical(pattern) (a lexical leaf: its whole text matches the pattern, and it has no
+children) or to its production: a tuple of parts in order, each a labeled Child or a
+Literal terminal. This is written by hand; there is no grammar parser.
 """
 
 from dataclasses import dataclass
@@ -22,10 +22,10 @@ class Literal:
 
 @dataclass(frozen=True)
 class Lexical:
-    """Marks a lexical leaf rule."""
+    """Marks a lexical leaf rule; its whole text must match `pattern` (a Python regex, matched
+    with re.fullmatch)."""
 
-
-LEXICAL = Lexical()
+    pattern: str
 
 
 def _entry(grammar, rule):
@@ -36,6 +36,13 @@ def _entry(grammar, rule):
 
 def is_lexical(grammar, rule):
     return isinstance(_entry(grammar, rule), Lexical)
+
+
+def lexical_pattern(grammar, rule):
+    entry = _entry(grammar, rule)
+    if not isinstance(entry, Lexical):
+        raise IRError(f"rule {rule!r} is not lexical")
+    return entry.pattern
 
 
 def parts(grammar, rule):

@@ -124,6 +124,27 @@ class LetIn:
     body: Any
 
 
+# Prefix-only expressions: produced by prefixification (prefix.py), never written in rules.
+
+
+@dataclass(frozen=True)
+class Unknown:
+    """A string not generated yet: the rest of the leaf being scanned (part "rest") or the
+    whole text of a future leaf (part "whole")."""
+
+    name: str  # "s1", "s2", ... in grammar order
+    path: tuple  # the leaf it belongs to
+    part: str
+
+
+@dataclass(frozen=True)
+class Match:
+    """True iff the whole text matches the pattern (re.fullmatch), not merely a prefix."""
+
+    pattern: str
+    text: Any
+
+
 # Statements
 
 
@@ -152,7 +173,7 @@ class RuleSemantics:
 
 @dataclass(frozen=True)
 class TextOnly:
-    """The semantics of a lexical leaf (LEXICAL in the grammar): no checks; a parent can read
+    """The semantics of a lexical leaf (Lexical in the grammar): no checks; a parent can read
     its matched text."""
 
 
@@ -176,8 +197,8 @@ def _check_expr(expr, temporaries, labels, where):
         else:
             raise IRError(f"{where}: {expr.name!r} is not in scope")
         return
-    if isinstance(expr, (LeafText, LetIn, Concat)):
-        raise IRError(f"{where}: {type(expr).__name__} is produced by the summary compiler, not written in rules")
+    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, Match)):
+        raise IRError(f"{where}: {type(expr).__name__} is produced by the compiler, not written in rules")
     if isinstance(expr, Tuple):
         parts = expr.items
     elif isinstance(expr, (HasKey, Lookup)):
@@ -194,10 +215,10 @@ def _check_expr(expr, temporaries, labels, where):
 
 def validate(grammar, semantics_by_rule):
     """Raises IRError unless the grammar metadata and the semantics fit together:
-    - every rule is LEXICAL or a tuple of Child / Literal parts, and every child rule is in
+    - every rule is Lexical or a tuple of Child / Literal parts, and every child rule is in
       the grammar;
     - every grammar rule has registered semantics, and every registered rule is in the
-      grammar; a rule is TEXT_ONLY exactly when it is LEXICAL;
+      grammar; a rule is TEXT_ONLY exactly when it is Lexical;
     - within a rule, labels are distinct and not the reserved "env";
     - a completion uses only env, the rule's children (their text), and earlier Let
       temporaries, and binds each temporary name once (not a label or "env")."""
@@ -207,7 +228,7 @@ def validate(grammar, semantics_by_rule):
         if is_lexical(grammar, rule):
             continue
         if not isinstance(entry, tuple) or not all(isinstance(p, (Child, Literal)) for p in entry):
-            raise IRError(f"rule {rule!r}: not LEXICAL or a tuple of Child / Literal parts")
+            raise IRError(f"rule {rule!r}: not Lexical or a tuple of Child / Literal parts")
         for child in children(grammar, rule):
             if child.rule not in grammar:
                 raise IRError(f"rule {rule!r}: child rule {child.rule!r} is not in the grammar")
@@ -222,7 +243,7 @@ def validate(grammar, semantics_by_rule):
         if ENV in labels or len(set(labels)) != len(labels):
             raise IRError(f"rule {rule!r}: a child label is repeated or reserved")
         if isinstance(semantics, TextOnly) != is_lexical(grammar, rule):
-            raise IRError(f"rule {rule!r}: TEXT_ONLY semantics must go with exactly the LEXICAL rules")
+            raise IRError(f"rule {rule!r}: TEXT_ONLY semantics must go with exactly the Lexical rules")
         if isinstance(semantics, TextOnly):
             continue
         if not isinstance(semantics, RuleSemantics):

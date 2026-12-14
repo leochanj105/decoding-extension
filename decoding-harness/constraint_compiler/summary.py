@@ -37,10 +37,12 @@ from .ir import (
     Let,
     LetIn,
     Lookup,
+    Match,
     Or,
     Ref,
     Require,
     Tuple,
+    Unknown,
     validate,
 )
 
@@ -60,9 +62,12 @@ class SummaryRejected:
 
 
 def _map(expr, leaf):
-    """Rebuilds `expr` node for node, replacing each leaf (Const, Ref, LeafText) by leaf(expr)."""
-    if isinstance(expr, (Const, Ref, LeafText)):
+    """Rebuilds `expr` node for node, replacing each leaf (Const, Ref, LeafText, Unknown) by
+    leaf(expr)."""
+    if isinstance(expr, (Const, Ref, LeafText, Unknown)):
         return leaf(expr)
+    if isinstance(expr, Match):
+        return Match(expr.pattern, _map(expr.text, leaf))
     if isinstance(expr, Tuple):
         return Tuple(tuple(_map(item, leaf) for item in expr.items))
     if isinstance(expr, Concat):
@@ -156,6 +161,8 @@ def _leaf_paths(expr, found):
     elif isinstance(expr, LetIn):
         _leaf_paths(expr.value, found)
         _leaf_paths(expr.body, found)
+    elif isinstance(expr, Match):
+        _leaf_paths(expr.text, found)
 
 
 class SummaryCompiler:

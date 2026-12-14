@@ -1,6 +1,7 @@
 """Reference evaluator: runs rule semantics on rule occurrences with supplied matched texts
 (there is no parser here)."""
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -17,10 +18,12 @@ from .ir import (
     Let,
     LetIn,
     Lookup,
+    Match,
     Or,
     Ref,
     TextOnly,
     Tuple,
+    Unknown,
     validate,
 )
 
@@ -55,7 +58,8 @@ def check_bool(value, expr):
 
 def eval_expr(expr, env, scope, text_of):
     """Evaluates an expression. `scope` maps temporary names to values; `text_of` resolves a
-    matched-text reference: Ref(child, "text") in rule semantics, LeafText(path) in summaries.
+    matched-text reference: Ref(child, "text") in rule semantics, LeafText(path) in summaries,
+    Unknown in prefixified constraints.
     Shared by the reference and summary evaluators."""
     if isinstance(expr, Const):
         return expr.value
@@ -65,8 +69,13 @@ def eval_expr(expr, env, scope, text_of):
         if expr.attr is not None:
             return text_of(expr)
         return scope[expr.name]
-    if isinstance(expr, LeafText):
+    if isinstance(expr, (LeafText, Unknown)):
         return text_of(expr)
+    if isinstance(expr, Match):
+        text = eval_expr(expr.text, env, scope, text_of)
+        if not isinstance(text, str):
+            raise EvalError(f"{expr!r}: the text is not a string: {text!r}")
+        return re.fullmatch(expr.pattern, text) is not None
     if isinstance(expr, LetIn):
         value = eval_expr(expr.value, env, scope, text_of)
         return eval_expr(expr.body, env, {**scope, expr.name: value}, text_of)
