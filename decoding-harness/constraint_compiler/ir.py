@@ -1,0 +1,202 @@
+"""Source constraint IR: rule semantics built directly as data objects.
+
+A rule's semantics is a completion program over its children, which the separate grammar
+metadata (grammar.py) names by label. Every child exposes its matched text; v0 has no
+semantic results. Every rule must be registered, either with a RuleSemantics or as
+TEXT_ONLY (a leaf without children and without checks, such as identifier).
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Union
+
+TypeId = int  # deliberately not a name
+
+ENV = "env"  # reserved name: Ref(ENV, table) reads a table of the Env
+ENV_TABLES = ("types", "variables", "fields")
+CHILD_ATTRS = ("text",)
+
+
+class IRError(Exception):
+    """The IR, the grammar metadata, or an occurrence given to them is malformed."""
+
+
+@dataclass(frozen=True)
+class Env:
+    """Read-only environment. Each table is copied, then wrapped read-only, so neither the
+    evaluator nor later changes to the caller's dictionaries can modify it."""
+
+    types: Mapping[TypeId, str]
+    variables: Mapping[str, TypeId]
+    fields: Mapping[tuple[TypeId, str], TypeId]
+
+    def __post_init__(self):
+        for table in ENV_TABLES:
+            object.__setattr__(self, table, MappingProxyType(dict(getattr(self, table))))
+
+
+# Expressions
+
+
+@dataclass(frozen=True)
+class Const:
+    value: Any
+
+
+@dataclass(frozen=True)
+class Ref:
+    """Ref("t"): a Let temporary. Ref("c", "text"): the matched text of child c.
+    Ref(ENV, "variables"): an Env table."""
+
+    name: str
+    attr: Union[str, None] = None
+
+
+@dataclass(frozen=True)
+class Tuple:
+    items: tuple
+
+
+@dataclass(frozen=True)
+class HasKey:
+    table: Any  # expression evaluating to a mapping
+    key: Any  # expression
+
+
+@dataclass(frozen=True)
+class Lookup:
+    """table[key]. A missing key is an evaluation error, never a silent success."""
+
+    table: Any
+    key: Any
+
+
+@dataclass(frozen=True)
+class And:
+    """True iff every condition is true; evaluated left to right, stopping at the first
+    false one. Each evaluated condition must be a bool. And(()) is true."""
+
+    conditions: tuple
+
+
+@dataclass(frozen=True)
+class Or:
+    """True iff some condition is true; evaluated left to right, stopping at the first
+    true one. Each evaluated condition must be a bool. Or(()) is false."""
+
+    conditions: tuple
+
+
+@dataclass(frozen=True)
+class Eq:
+    left: Any
+    right: Any
+
+
+# Statements
+
+
+@dataclass(frozen=True)
+class Let:
+    """Binds a new temporary of this rule occurrence."""
+
+    name: str
+    expr: Any
+
+
+@dataclass(frozen=True)
+class Require:
+    """The condition must be a bool; False rejects this completion."""
+
+    cond: Any
+
+
+# Rules
+
+
+@dataclass(frozen=True)
+class RuleSemantics:
+    completion: tuple  # Let / Require, run in order after all children
+
+
+@dataclass(frozen=True)
+class TextOnly:
+    """A leaf rule with no children and no checks; a parent can read its matched text."""
+
+
+TEXT_ONLY = TextOnly()
+
+
+def _check_expr(expr, temporaries, labels, where):
+    """temporaries: Let names bound so far; labels: the rule's child labels."""
+    if isinstance(expr, Const):
+        return
+    if isinstance(expr, Ref):
+        if expr.name == ENV:
+            if expr.attr not in ENV_TABLES:
+                raise IRError(f"{where}: env has no table {expr.attr!r}")
+        elif expr.name in labels:
+            if expr.attr not in CHILD_ATTRS:
+                raise IRError(f"{where}: child {expr.name!r} exposes only text, got {expr.attr!r}")
+        elif expr.name in temporaries:
+            if expr.attr is not None:
+                raise IRError(f"{where}: temporary {expr.name!r} has no attribute {expr.attr!r}")
+        else:
+            raise IRError(f"{where}: {expr.name!r} is not in scope")
+        return
+    if isinstance(expr, Tuple):
+        parts = expr.items
+    elif isinstance(expr, (HasKey, Lookup)):
+        parts = (expr.table, expr.key)
+    elif isinstance(expr, (And, Or)):
+        parts = expr.conditions
+    elif isinstance(expr, Eq):
+        parts = (expr.left, expr.right)
+    else:
+        raise IRError(f"{where}: not an expression: {expr!r}")
+    for part in parts:
+        _check_expr(part, temporaries, labels, where)
+
+
+def validate(grammar, semantics_by_rule):
+    """Raises IRError unless the grammar metadata and the semantics fit together:
+    - every grammar rule, and every child rule, has registered semantics, and every
+      registered rule is in the grammar;
+    - within a rule, labels are distinct and not the reserved "env";
+    - TEXT_ONLY rules have no children;
+    - a completion uses only env, the rule's children (their text), and earlier Let
+      temporaries, and binds each temporary name once (not a label or "env")."""
+    for rule, children in grammar.items():
+        for child in children:
+            if child.rule not in grammar:
+                raise IRError(f"rule {rule!r}: child rule {child.rule!r} is not in the grammar")
+    for rule in set(grammar) | set(semantics_by_rule):
+        if rule not in grammar:
+            raise IRError(f"semantics for {rule!r}, which is not in the grammar")
+        if rule not in semantics_by_rule:
+            raise IRError(f"rule {rule!r} has no registered semantics")
+
+    for rule, semantics in semantics_by_rule.items():
+        labels = [child.label for child in grammar[rule]]
+        if ENV in labels or len(set(labels)) != len(labels):
+            raise IRError(f"rule {rule!r}: a child label is repeated or reserved")
+        if isinstance(semantics, TextOnly):
+            if labels:
+                raise IRError(f"text-only rule {rule!r} has children")
+            continue
+        if not isinstance(semantics, RuleSemantics):
+            raise IRError(f"rule {rule!r}: not RuleSemantics or TEXT_ONLY")
+
+        temporaries = set()
+        for i, statement in enumerate(semantics.completion):
+            where = f"rule {rule!r}, statement {i}"
+            if isinstance(statement, Let):
+                _check_expr(statement.expr, temporaries, labels, where)
+                if statement.name in temporaries or statement.name in labels or statement.name == ENV:
+                    raise IRError(f"{where}: {statement.name!r} is already bound")
+                temporaries.add(statement.name)
+            elif isinstance(statement, Require):
+                _check_expr(statement.cond, temporaries, labels, where)
+            else:
+                raise IRError(f"{where}: not a statement: {statement!r}")
