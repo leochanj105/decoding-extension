@@ -67,16 +67,30 @@ def leaf_sequence(grammar, rule, path=(), stack=()):
     return items
 
 
+def _check_completed(leaves, completed):
+    """`completed` must give exactly these leaves a text, each fully matching its pattern."""
+    if set(completed) != {leaf.path for leaf in leaves}:
+        raise IRError(f"completed leaves {sorted(completed)} must be exactly {[leaf.path for leaf in leaves]}")
+    for leaf in leaves:
+        if re.fullmatch(leaf.pattern, completed[leaf.path]) is None:
+            raise IRError(f"completed text {completed[leaf.path]!r} of {leaf.path} does not match {leaf.pattern!r}")
+
+
 def _check_state(leaves, state):
     paths = [leaf.path for leaf in leaves]
     if state.active_leaf not in paths:
         raise IRError(f"active leaf {state.active_leaf} is not a lexical leaf of the rule")
-    before = paths[: paths.index(state.active_leaf)]
-    if set(state.completed) != set(before):
-        raise IRError(f"completed leaves {sorted(state.completed)} must be exactly {before}")
-    for leaf in leaves[: len(before)]:
-        if re.fullmatch(leaf.pattern, state.completed[leaf.path]) is None:
-            raise IRError(f"completed text {state.completed[leaf.path]!r} of {leaf.path} does not match {leaf.pattern!r}")
+    _check_completed(leaves[: paths.index(state.active_leaf)], state.completed)
+
+
+def _conditions(summary, inherited):
+    """The rule's own conjuncts, then the inherited condition (a ChildRequirement for
+    summary.rule, or None): the order in which they are checked."""
+    if inherited is None:
+        return summary.conjuncts
+    if inherited.rule != summary.rule:
+        raise IRError(f"inherited requirement is for rule {inherited.rule!r}, not {summary.rule!r}")
+    return summary.conjuncts + (inherited.condition,)
 
 
 @dataclass(frozen=True)
@@ -137,9 +151,7 @@ def prefixify(grammar, summary, state, inherited=None):
     is specialized with the same substitution and checked after the rule's own conjuncts.
     Precondition: state.scanned is a prefix of some text matching the active leaf's pattern
     (the caller's, later the parser's, responsibility; it is not checked here)."""
-    if inherited is not None and inherited.rule != summary.rule:
-        raise IRError(f"inherited requirement is for rule {inherited.rule!r}, not {summary.rule!r}")
-    conditions = summary.conjuncts + ((inherited.condition,) if inherited is not None else ())
+    conditions = _conditions(summary, inherited)
     items = leaf_sequence(grammar, summary.rule)
     leaves = [item for item in items if isinstance(item, LeafItem)]
     _check_state(leaves, state)
@@ -195,6 +207,18 @@ def requirement_for(grammar, summary, entry, inherited=None):
     specialized = _map(And((suffix.grammar_condition, suffix.semantic_condition)), free_child_texts)
     condition = Any(later, specialized) if later else specialized
     return ChildRequirement(labels[entry.child[0]], condition)
+
+
+def complete_condition(grammar, summary, completed, inherited=None):
+    """The condition for the current rule's completion: every lexical leaf of the rule gets its
+    complete text (completed: leaf path -> text, paths relative to summary.rule) as a Const, in
+    the rule's own conditions and then the inherited condition. No unknowns are introduced;
+    Any bindings inside the inherited condition are kept."""
+    conditions = _conditions(summary, inherited)
+    leaves = [item for item in leaf_sequence(grammar, summary.rule) if isinstance(item, LeafItem)]
+    _check_completed(leaves, completed)
+    replace = _substituter({path: Const(text) for path, text in completed.items()}, summary.rule)
+    return _conjunction(tuple(_map(condition, replace) for condition in conditions))
 
 
 def can_enter(grammar, requirement):

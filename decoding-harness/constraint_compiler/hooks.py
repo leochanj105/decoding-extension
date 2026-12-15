@@ -2,14 +2,15 @@
 
 onscan decides whether scanning one more character c within the active lexical leaf keeps
 the state completable. onenter decides whether a child can be entered at all, and returns the
-requirement the child inherits. The caller (later, the parser) supplies syntactically valid
+requirement the child inherits. oncomplete decides whether a complete match of the current
+rule satisfies its conditions and the inherited requirement. The caller (later, the parser) supplies syntactically valid
 positions and scans, enters children, and commits or discards candidate states; grammar
 transitions are its responsibility. Nothing here changes the given states.
 """
 
 from dataclasses import replace
 
-from .prefix import can_enter, prefixify, requirement_for
+from .prefix import can_enter, complete_condition, prefixify, requirement_for
 from .reachability import compile_reachability, eval_reachability
 
 
@@ -33,3 +34,12 @@ def onenter(grammar, summary, entry, env, inherited=None, evaluate=eval_reachabi
     parser decides whether to enter; `entry` is unchanged."""
     requirement = requirement_for(grammar, summary, entry, inherited)
     return evaluate(can_enter(grammar, requirement), env), requirement
+
+
+def oncomplete(grammar, summary, completed, env, inherited=None, evaluate=eval_reachability):
+    """Whether the current rule's syntactically complete match (completed: leaf path -> text,
+    paths relative to summary.rule) satisfies the rule's own conditions and then the inherited
+    requirement in `env`. The caller supplies a complete match; `completed` and `env` are only
+    read. Unsupported shapes (e.g. an inherited Any over later fields) raise
+    NotImplementedError from the default evaluator."""
+    return evaluate(complete_condition(grammar, summary, completed, inherited), env)
