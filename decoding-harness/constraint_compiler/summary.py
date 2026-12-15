@@ -28,6 +28,7 @@ from .grammar import Child, Literal, is_lexical, parts
 from .ir import (
     ENV,
     And,
+    Any,
     Concat,
     Const,
     Eq,
@@ -84,6 +85,8 @@ def _map(expr, leaf):
         return Eq(_map(expr.left, leaf), _map(expr.right, leaf))
     if isinstance(expr, LetIn):
         return LetIn(expr.name, _map(expr.value, leaf), _map(expr.body, leaf))
+    if isinstance(expr, Any):  # the bound Unknowns are declarations, kept as they are
+        return Any(expr.bound, _map(expr.condition, leaf))
     raise IRError(f"not an expression: {expr!r}")
 
 

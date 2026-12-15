@@ -20,8 +20,8 @@ from dataclasses import dataclass
 from typing import Any as TypingAny
 
 from .evaluate import check_bool, eval_expr
-from .grammar import Literal, is_lexical, lexical_pattern, parts
-from .ir import Const, IRError, LeafText, Match, Unknown
+from .grammar import Literal, children, is_lexical, lexical_pattern, parts
+from .ir import And, Any, Const, IRError, LeafText, Match, Unknown
 from .summary import _conjunction, _map, concat
 
 
@@ -79,38 +79,132 @@ def _check_state(leaves, state):
             raise IRError(f"completed text {state.completed[leaf.path]!r} of {leaf.path} does not match {leaf.pattern!r}")
 
 
-def prefixify(grammar, summary, state):
+@dataclass(frozen=True)
+class ChildRequirement:
+    """What a parent requires of the child it enters: a condition over the child's own
+    lexical-leaf texts, as LeafTexts relative to `rule` (free), and the Env."""
+
+    rule: str  # the child's rule
+    condition: TypingAny
+
+
+@dataclass(frozen=True)
+class EntryState:
+    """A parsing alternative positioned right before a labeled child."""
+
+    completed: Mapping  # leaf path -> text, for every lexical leaf before the child
+    child: tuple  # label path of the child, relative to the summary's rule, e.g. ("f1",)
+
+
+def _unknown_names(expr, found):
+    """Adds the names of all Unknowns in `expr` (bound or not) to `found`."""
+    if isinstance(expr, Unknown):
+        found.add(expr.name)
+    elif isinstance(expr, tuple):
+        for item in expr:
+            _unknown_names(item, found)
+    elif hasattr(expr, "__dataclass_fields__") and not isinstance(expr, Const):
+        for name in expr.__dataclass_fields__:
+            _unknown_names(getattr(expr, name), found)
+    return found
+
+
+def _fresh(base, taken):
+    """`base`, or base#2, base#3, ... if taken; the chosen name is added to `taken`. New
+    Unknowns get distinct names, so a new binder never captures an existing symbol."""
+    name, k = base, 1
+    while name in taken:
+        k += 1
+        name = f"{base}#{k}"
+    taken.add(name)
+    return name
+
+
+def _substituter(substitution, rule):
+    def replace(node):
+        if isinstance(node, LeafText):
+            if node.path not in substitution:
+                raise IRError(f"leaf text {node.path} is not a lexical leaf of {rule!r}")
+            return substitution[node.path]
+        return node
+
+    return replace
+
+
+def prefixify(grammar, summary, state, inherited=None):
     """The SuffixConstraint of `summary` at `state`. Paths are relative to summary.rule.
+    `inherited` (a ChildRequirement for summary.rule, or None) is what the parent requires; it
+    is specialized with the same substitution and checked after the rule's own conjuncts.
     Precondition: state.scanned is a prefix of some text matching the active leaf's pattern
     (the caller's, later the parser's, responsibility; it is not checked here)."""
+    if inherited is not None and inherited.rule != summary.rule:
+        raise IRError(f"inherited requirement is for rule {inherited.rule!r}, not {summary.rule!r}")
+    conditions = summary.conjuncts + ((inherited.condition,) if inherited is not None else ())
     items = leaf_sequence(grammar, summary.rule)
     leaves = [item for item in items if isinstance(item, LeafItem)]
     _check_state(leaves, state)
     k = [leaf.path for leaf in leaves].index(state.active_leaf)
+    taken = _unknown_names(conditions, set())
 
     # One substitution for every leaf.
     substitution = {leaf.path: Const(state.completed[leaf.path]) for leaf in leaves[:k]}
-    rest = Unknown("s1", state.active_leaf, "rest")
+    rest = Unknown(_fresh("s1", taken), state.active_leaf, "rest")
     unknowns = [rest]
     substitution[state.active_leaf] = concat((Const(state.scanned), rest)) if state.scanned else rest
     for i, leaf in enumerate(leaves[k + 1 :], start=2):
-        substitution[leaf.path] = Unknown(f"s{i}", leaf.path, "whole")
+        substitution[leaf.path] = Unknown(_fresh(f"s{i}", taken), leaf.path, "whole")
         unknowns.append(substitution[leaf.path])
 
-    def replace(node):
-        if isinstance(node, LeafText):
-            if node.path not in substitution:
-                raise IRError(f"leaf text {node.path} is not a lexical leaf of {summary.rule!r}")
-            return substitution[node.path]
-        return node
-
-    semantic = _conjunction(tuple(_map(conjunct, replace) for conjunct in summary.conjuncts))
+    replace = _substituter(substitution, summary.rule)
+    semantic = _conjunction(tuple(_map(condition, replace) for condition in conditions))
     grammar_condition = _conjunction(tuple(Match(leaf.pattern, substitution[leaf.path]) for leaf in leaves[k:]))
 
     # The suffix: the active leaf's rest, then every later literal and future leaf.
     after = items[items.index(leaves[k]) + 1 :]
     suffix = concat((rest,) + tuple(Const(i.text) if isinstance(i, LiteralItem) else substitution[i.path] for i in after))
     return SuffixConstraint(tuple(unknowns), grammar_condition, semantic, suffix)
+
+
+def requirement_for(grammar, summary, entry, inherited=None):
+    """The ChildRequirement a parent (summary.rule) passes to the child it enters at `entry`.
+
+    It is the parent's prefixification immediately before the child: the state paused at the
+    child's first lexical leaf with nothing scanned. Of the unknowns prefixify introduces, the
+    child's own become free LeafTexts relative to the child, and only those after the child are
+    bound by Any. prefixify's grammar and semantic conditions (the parent's conjuncts, then its
+    inherited requirement) are reused as they are, in that order. Nothing is evaluated."""
+    labels = {child.label: child.rule for child in children(grammar, summary.rule)}
+    if len(entry.child) != 1 or entry.child[0] not in labels:
+        raise IRError(f"{entry.child} is not a child of {summary.rule!r}")
+    child_leaves = [
+        item.path
+        for item in leaf_sequence(grammar, summary.rule)
+        if isinstance(item, LeafItem) and item.path[: len(entry.child)] == entry.child
+    ]
+    if not child_leaves:
+        raise IRError(f"child {entry.child} has no lexical leaf to enter at")
+    before_child = PrefixState(completed=entry.completed, active_leaf=child_leaves[0], scanned="")
+    suffix = prefixify(grammar, summary, before_child, inherited)
+
+    child_text = {u: LeafText(u.path[len(entry.child) :]) for u in suffix.unknowns if u.path in child_leaves}
+    later = tuple(u for u in suffix.unknowns if u not in child_text)
+
+    def free_child_texts(node):
+        return child_text.get(node, node) if isinstance(node, Unknown) else node
+
+    specialized = _map(And((suffix.grammar_condition, suffix.semantic_condition)), free_child_texts)
+    condition = Any(later, specialized) if later else specialized
+    return ChildRequirement(labels[entry.child[0]], condition)
+
+
+def can_enter(grammar, requirement):
+    """Whether some completion of the child can satisfy `requirement`: its free LeafTexts,
+    in the child's grammar order, bound by Any."""
+    leaves = [item for item in leaf_sequence(grammar, requirement.rule) if isinstance(item, LeafItem)]
+    taken = _unknown_names(requirement.condition, set())
+    bound = {leaf.path: Unknown(_fresh("child:" + ".".join(leaf.path), taken), leaf.path, "whole") for leaf in leaves}
+    condition = _map(requirement.condition, _substituter(bound, requirement.rule))
+    return Any(tuple(bound.values()), condition)
 
 
 def evaluate_suffix(constraint, env, assignment):
