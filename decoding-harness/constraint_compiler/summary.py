@@ -42,6 +42,7 @@ from .ir import (
     Or,
     Ref,
     Require,
+    TokenChar,
     Tuple,
     Unknown,
     validate,
@@ -63,9 +64,9 @@ class SummaryRejected:
 
 
 def _map(expr, leaf):
-    """Rebuilds `expr` node for node, replacing each leaf (Const, Ref, LeafText, Unknown) by
+    """Rebuilds `expr` node for node, replacing each leaf (Const, Ref, LeafText, Unknown, TokenChar) by
     leaf(expr)."""
-    if isinstance(expr, (Const, Ref, LeafText, Unknown)):
+    if isinstance(expr, (Const, Ref, LeafText, Unknown, TokenChar)):
         return leaf(expr)
     if isinstance(expr, Match):
         return Match(expr.pattern, _map(expr.text, leaf))

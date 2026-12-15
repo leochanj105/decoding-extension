@@ -29,7 +29,8 @@ from .summary import _conjunction, _map, concat
 class PrefixState:
     completed: Mapping  # leaf path -> complete matched text (all leaves before the active one)
     active_leaf: tuple  # path of the lexical leaf being scanned
-    scanned: str  # text scanned so far within it
+    scanned: TypingAny  # text scanned so far within it
+    # Texts are strings, or text expressions (Const, TokenChar, Concat) when symbolic.
 
 
 @dataclass(frozen=True)
@@ -67,12 +68,18 @@ def leaf_sequence(grammar, rule, path=(), stack=()):
     return items
 
 
+def _text(text):
+    """A text given as a string or as a text expression (e.g. TokenChars), as an expression."""
+    return Const(text) if isinstance(text, str) else text
+
+
 def _check_completed(leaves, completed):
-    """`completed` must give exactly these leaves a text, each fully matching its pattern."""
+    """`completed` must give exactly these leaves a text. A string text must fully match its
+    pattern; a symbolic text is not matched here (its Match is a condition of whoever built it)."""
     if set(completed) != {leaf.path for leaf in leaves}:
         raise IRError(f"completed leaves {sorted(completed)} must be exactly {[leaf.path for leaf in leaves]}")
     for leaf in leaves:
-        if re.fullmatch(leaf.pattern, completed[leaf.path]) is None:
+        if isinstance(completed[leaf.path], str) and re.fullmatch(leaf.pattern, completed[leaf.path]) is None:
             raise IRError(f"completed text {completed[leaf.path]!r} of {leaf.path} does not match {leaf.pattern!r}")
 
 
@@ -159,10 +166,11 @@ def prefixify(grammar, summary, state, inherited=None):
     taken = _unknown_names(conditions, set())
 
     # One substitution for every leaf.
-    substitution = {leaf.path: Const(state.completed[leaf.path]) for leaf in leaves[:k]}
+    substitution = {leaf.path: _text(state.completed[leaf.path]) for leaf in leaves[:k]}
     rest = Unknown(_fresh("s1", taken), state.active_leaf, "rest")
     unknowns = [rest]
-    substitution[state.active_leaf] = concat((Const(state.scanned), rest)) if state.scanned else rest
+    scanned = _text(state.scanned)
+    substitution[state.active_leaf] = rest if scanned == Const("") else concat((scanned, rest))
     for i, leaf in enumerate(leaves[k + 1 :], start=2):
         substitution[leaf.path] = Unknown(_fresh(f"s{i}", taken), leaf.path, "whole")
         unknowns.append(substitution[leaf.path])
@@ -217,7 +225,7 @@ def complete_condition(grammar, summary, completed, inherited=None):
     conditions = _conditions(summary, inherited)
     leaves = [item for item in leaf_sequence(grammar, summary.rule) if isinstance(item, LeafItem)]
     _check_completed(leaves, completed)
-    replace = _substituter({path: Const(text) for path, text in completed.items()}, summary.rule)
+    replace = _substituter({path: _text(text) for path, text in completed.items()}, summary.rule)
     return _conjunction(tuple(_map(condition, replace) for condition in conditions))
 
 

@@ -156,6 +156,17 @@ class Any:
     condition: TypingAny
 
 
+# Token-only expressions: produced by next-token enumeration (next_token.py).
+
+
+@dataclass(frozen=True)
+class TokenChar:
+    """The character at this index (0, 1, ...) of the next token. It stays free: no Any binds
+    it, and its value is supplied when a token is checked."""
+
+    index: int
+
+
 # Operators produced by rewriting Any (simplify.py). They work on finite collections of
 # strings; the filters are lazy, so nothing is materialized.
 
@@ -242,7 +253,7 @@ def _check_expr(expr, temporaries, labels, where):
         else:
             raise IRError(f"{where}: {expr.name!r} is not in scope")
         return
-    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, Match, Any, Keys, PrefixFilter, MatchFilter, NonEmpty)):
+    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, TokenChar, Match, Any, Keys, PrefixFilter, MatchFilter, NonEmpty)):
         raise IRError(f"{where}: {type(expr).__name__} is produced by the compiler, not written in rules")
     if isinstance(expr, Tuple):
         parts = expr.items
