@@ -10,6 +10,7 @@ part of this Boolean condition.
 
 from .evaluate import check_bool, eval_expr
 from .ir import And, Any, IRError
+from .simplify import simplify
 
 
 def compile_reachability(suffix):
@@ -17,10 +18,12 @@ def compile_reachability(suffix):
 
 
 def eval_reachability(condition, env):
-    """Whether a compiled reachability condition holds in `env`. A stub for now: it goes
-    through eval_expr, which does not support Any yet and raises NotImplementedError."""
+    """Whether a compiled reachability condition holds in `env`: it is simplified (supported
+    Any shapes are rewritten into evaluable operators), then evaluated. An Any that remains
+    raises NotImplementedError: it is never silently accepted or rejected."""
 
     def text_of(node):  # a reachability condition has no free texts: its Unknowns are bound
         raise IRError(f"unbound text in a reachability condition: {node!r}")
 
-    return check_bool(eval_expr(condition, env, {}, text_of), condition)
+    simplified = simplify(condition)
+    return check_bool(eval_expr(simplified, env, {}, text_of), simplified)

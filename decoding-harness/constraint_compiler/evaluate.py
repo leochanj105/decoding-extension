@@ -14,13 +14,17 @@ from .ir import (
     Const,
     Eq,
     HasKey,
+    Keys,
     LeafText,
     IRError,
     Let,
     LetIn,
     Lookup,
     Match,
+    MatchFilter,
+    NonEmpty,
     Or,
+    PrefixFilter,
     Ref,
     TextOnly,
     Tuple,
@@ -57,6 +61,22 @@ def check_bool(value, expr):
     return value
 
 
+def _prefix_filter(items, prefix, expr):
+    for item in items:
+        if not isinstance(item, str):
+            raise EvalError(f"{expr!r}: an item is not a string: {item!r}")
+        if item.startswith(prefix):
+            yield item
+
+
+def _match_filter(items, pattern, expr):
+    for item in items:
+        if not isinstance(item, str):
+            raise EvalError(f"{expr!r}: an item is not a string: {item!r}")
+        if re.fullmatch(pattern, item) is not None:
+            yield item
+
+
 def eval_expr(expr, env, scope, text_of):
     """Evaluates an expression. `scope` maps temporary names to values; `text_of` resolves a
     matched-text reference: Ref(child, "text") in rule semantics, LeafText(path) in summaries,
@@ -74,6 +94,19 @@ def eval_expr(expr, env, scope, text_of):
         return text_of(expr)
     if isinstance(expr, Any):
         raise NotImplementedError("evaluating Any (an existential over strings) is not supported yet")
+    if isinstance(expr, Keys):
+        table = eval_expr(expr.table, env, scope, text_of)
+        if not isinstance(table, Mapping):
+            raise EvalError(f"{expr!r}: the table is not a mapping")
+        return iter(table)
+    if isinstance(expr, PrefixFilter):
+        return _prefix_filter(eval_expr(expr.items, env, scope, text_of), expr.prefix, expr)
+    if isinstance(expr, MatchFilter):
+        return _match_filter(eval_expr(expr.items, env, scope, text_of), expr.pattern, expr)
+    if isinstance(expr, NonEmpty):
+        for _ in eval_expr(expr.items, env, scope, text_of):
+            return True  # the first item is enough
+        return False
     if isinstance(expr, Match):
         text = eval_expr(expr.text, env, scope, text_of)
         if not isinstance(text, str):

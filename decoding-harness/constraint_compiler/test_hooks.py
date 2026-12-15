@@ -55,9 +55,12 @@ class OnScan(unittest.TestCase):
             with self.subTest(c=c), self.assertRaises(ValueError):
                 onscan(GRAMMAR, VARIABLE_USE, scanned_o(), ENV_A, c, evaluate=Recorder(True))
 
-    def test_real_evaluator_is_a_stub(self):
+    def test_real_evaluator_raises_for_unsupported_any(self):
+        # chain's Any has two unknowns, a shape the evaluator does not support yet.
+        chain = SummaryCompiler(GRAMMAR, SEMANTICS).summary("chain")
+        state = PrefixState(completed={("v", "n"): "x"}, active_leaf=("f1", "n"), scanned="")
         with self.assertRaises(NotImplementedError):
-            onscan(GRAMMAR, VARIABLE_USE, scanned_o(), ENV_A, "u")
+            onscan(GRAMMAR, chain, state, ENV_A, "a")
 
 
 if __name__ == "__main__":

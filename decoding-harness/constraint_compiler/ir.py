@@ -149,10 +149,45 @@ class Match:
 class Any:
     """True iff some assignment of finite strings (possibly empty) to the `bound` Unknowns
     makes `condition` true. The bound Unknowns are local to this expression; the Env stays a
-    free input. Produced by compile_reachability; not evaluated yet."""
+    free input. Produced by compile_reachability. It is not evaluated directly: simplify.py
+    rewrites the supported shapes into the operators below."""
 
     bound: tuple  # Unknowns
     condition: TypingAny
+
+
+# Operators produced by rewriting Any (simplify.py). They work on finite collections of
+# strings; the filters are lazy, so nothing is materialized.
+
+
+@dataclass(frozen=True)
+class Keys:
+    """The keys of a table (an expression evaluating to a mapping)."""
+
+    table: TypingAny
+
+
+@dataclass(frozen=True)
+class PrefixFilter:
+    """The strings of `items` that start with `prefix`."""
+
+    items: TypingAny
+    prefix: str
+
+
+@dataclass(frozen=True)
+class MatchFilter:
+    """The strings of `items` that fully match `pattern` (re.fullmatch)."""
+
+    items: TypingAny
+    pattern: str
+
+
+@dataclass(frozen=True)
+class NonEmpty:
+    """True iff `items` has at least one element; it stops at the first."""
+
+    items: TypingAny
 
 
 # Statements
@@ -207,7 +242,7 @@ def _check_expr(expr, temporaries, labels, where):
         else:
             raise IRError(f"{where}: {expr.name!r} is not in scope")
         return
-    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, Match, Any)):
+    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, Match, Any, Keys, PrefixFilter, MatchFilter, NonEmpty)):
         raise IRError(f"{where}: {type(expr).__name__} is produced by the compiler, not written in rules")
     if isinstance(expr, Tuple):
         parts = expr.items
