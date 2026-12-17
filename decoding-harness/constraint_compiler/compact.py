@@ -16,7 +16,7 @@ import re
 from dataclasses import replace
 
 from .grammar import is_lexical
-from .ir import ENV, ENV_TABLES, And, Any, Concat, Const, Eq, HasKey, LetIn, Lookup, Match, NonEmpty, Or, Query, Ref, Residual, Row, Tuple, Unknown, Var
+from .ir import ENV, ENV_TABLES, After, And, Any, Concat, Const, Eq, HasKey, LetIn, Lookup, Match, NonEmpty, Or, Query, Ref, Residual, Row, StartsWith, Tuple, Unknown, Var
 from .prefix import LeafItem, LiteralItem, PrefixState, SuffixConstraint, complete_condition, leaf_sequence, prefixify
 from .summary import concat
 
@@ -29,6 +29,7 @@ _FIELDS = {
     Tuple: ("items",), Concat: ("parts",), And: ("conditions",), Or: ("conditions",), Match: ("text",),
     HasKey: ("table", "key"), Lookup: ("table", "key"), Row: ("table", "key", "value"),
     Eq: ("left", "right"), LetIn: ("value", "body"), Any: ("condition",),
+    After: ("text", "prefix"), StartsWith: ("text", "prefix"),
 }
 
 

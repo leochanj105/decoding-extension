@@ -204,6 +204,58 @@ class Residual:
     prefix: TypingAny
 
 
+# Relational token queries (relational.py). A column is an Unknown (text) or a Var (an Env
+# value).
+
+
+@dataclass(frozen=True)
+class Scan:
+    """The rows of an Env table. `pattern` matches the key components, then the value: a
+    column binds it, a Const requires it, None ignores it. A repeated column means equality."""
+
+    table: TypingAny
+    pattern: tuple
+
+
+@dataclass(frozen=True)
+class Join:
+    """The natural join of the relations on their shared columns."""
+
+    relations: tuple
+
+
+@dataclass(frozen=True)
+class Select:
+    """The rows of `relation` for which the quantifier-free `predicate` holds."""
+
+    relation: TypingAny
+    predicate: TypingAny
+
+
+@dataclass(frozen=True)
+class ProjectText:
+    """The set {text[row] | row in relation}; columns not in `text` are projected away."""
+
+    relation: TypingAny
+    text: TypingAny
+
+
+@dataclass(frozen=True)
+class After:
+    """text[len(prefix):], used only where text starts with prefix."""
+
+    text: TypingAny
+    prefix: TypingAny
+
+
+@dataclass(frozen=True)
+class StartsWith:
+    """True iff text begins with prefix."""
+
+    text: TypingAny
+    prefix: TypingAny
+
+
 # Operators produced by rewriting Any (simplify.py). They work on finite collections of
 # strings; the filters are lazy, so nothing is materialized.
 
@@ -290,7 +342,7 @@ def _check_expr(expr, temporaries, labels, where):
         else:
             raise IRError(f"{where}: {expr.name!r} is not in scope")
         return
-    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, TokenChar, Match, Any, Var, Row, Query, Residual, Keys, PrefixFilter, MatchFilter, NonEmpty)):
+    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, TokenChar, Match, Any, Var, Row, Query, Residual, Scan, Join, Select, ProjectText, After, StartsWith, Keys, PrefixFilter, MatchFilter, NonEmpty)):
         raise IRError(f"{where}: {type(expr).__name__} is produced by the compiler, not written in rules")
     if isinstance(expr, Tuple):
         parts = expr.items
