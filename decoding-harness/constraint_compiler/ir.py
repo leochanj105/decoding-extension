@@ -167,6 +167,43 @@ class TokenChar:
     index: int
 
 
+# Completion-query nodes (compact.py).
+
+
+@dataclass(frozen=True)
+class Var:
+    """A bound Env value (e.g. a type id), bound by Any like an Unknown."""
+
+    name: str
+
+
+@dataclass(frozen=True)
+class Row:
+    """True iff key is in table and table[key] == value."""
+
+    table: TypingAny
+    key: TypingAny
+    value: TypingAny
+
+
+@dataclass(frozen=True)
+class Query:
+    """The set of strings text[s] over the assignments s of `outputs` (Unknowns) for which
+    `condition` holds; any other variable of `condition` is bound by an Any inside it."""
+
+    outputs: tuple
+    text: TypingAny
+    condition: TypingAny
+
+
+@dataclass(frozen=True)
+class Residual:
+    """{suffix | prefix ++ suffix belongs to query}."""
+
+    query: TypingAny
+    prefix: TypingAny
+
+
 # Operators produced by rewriting Any (simplify.py). They work on finite collections of
 # strings; the filters are lazy, so nothing is materialized.
 
@@ -253,7 +290,7 @@ def _check_expr(expr, temporaries, labels, where):
         else:
             raise IRError(f"{where}: {expr.name!r} is not in scope")
         return
-    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, TokenChar, Match, Any, Keys, PrefixFilter, MatchFilter, NonEmpty)):
+    if isinstance(expr, (LeafText, LetIn, Concat, Unknown, TokenChar, Match, Any, Var, Row, Query, Residual, Keys, PrefixFilter, MatchFilter, NonEmpty)):
         raise IRError(f"{where}: {type(expr).__name__} is produced by the compiler, not written in rules")
     if isinstance(expr, Tuple):
         parts = expr.items

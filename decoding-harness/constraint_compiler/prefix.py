@@ -16,7 +16,7 @@ necessarily succeeded. Nothing is evaluated here; Env remains a parameter of the
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any as TypingAny
 
 from .evaluate import check_bool, eval_expr
@@ -52,17 +52,19 @@ class LiteralItem:
     text: str
 
 
-def leaf_sequence(grammar, rule, path=(), stack=()):
+def leaf_sequence(grammar, rule, path=(), stack=(), start=0, offset=0):
     """The lexical leaves and literals that `rule` matches, in grammar order. Recursive grammar
-    metadata is rejected."""
+    metadata is rejected. `start` and `offset` (a parse position, as in next_token.Frame) give
+    only what remains of the production: its parts from `start` on, the first `offset`
+    characters of that part (a Literal) already scanned."""
     if rule in stack:
         raise IRError("recursive grammar metadata: " + " -> ".join(stack + (rule,)))
     if is_lexical(grammar, rule):
         return (LeafItem(path, lexical_pattern(grammar, rule)),)
     items = ()
-    for part in parts(grammar, rule):
+    for i, part in enumerate(parts(grammar, rule)[start:]):
         if isinstance(part, Literal):
-            items += (LiteralItem(part.text),)
+            items += (LiteralItem(part.text[offset if i == 0 else 0 :]),)
         else:
             items += leaf_sequence(grammar, part.rule, path + (part.label,), stack + (rule,))
     return items
@@ -107,6 +109,9 @@ class ChildRequirement:
 
     rule: str  # the child's rule
     condition: TypingAny
+    # Bookkeeping for completion queries (compact.py), not compared: the Unknowns that
+    # `condition`'s outer Any binds for the parent's leaves after the child.
+    later: tuple = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -214,7 +219,7 @@ def requirement_for(grammar, summary, entry, inherited=None):
 
     specialized = _map(And((suffix.grammar_condition, suffix.semantic_condition)), free_child_texts)
     condition = Any(later, specialized) if later else specialized
-    return ChildRequirement(labels[entry.child[0]], condition)
+    return ChildRequirement(labels[entry.child[0]], condition, later)
 
 
 def complete_condition(grammar, summary, completed, inherited=None):
