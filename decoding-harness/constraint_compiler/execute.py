@@ -1,7 +1,11 @@
 """Direct evaluation of relational token checks, with lazy reuse across tokens.
 
-    prepared = prepare(check, env, context)    once per (check, Env snapshot, context)
-    accepted = accepts(prepared, token)        once per four-character token
+    prepared = prepare(check, env, context, length)    once per (check, Env snapshot, context, length)
+    accepted = accepts(prepared, token)                once per token of that length
+
+`length` is explicit: the number of token characters the check was built for (TokenChar(0)
+.. TokenChar(length - 1)). It is not inferred from the TokenChars that survive in the
+check, since simplification may remove some or all of them.
 
 `check` is a Boolean over relations, as relational.token_check builds it: Const, And, Or,
 token-only atoms, NonEmpty(relation), with relations made of Scan, Join and Select.
@@ -9,7 +13,7 @@ token-only atoms, NonEmpty(relation), with relations made of Scan, Join and Sele
 prepare
     Fixes the Env (an Env is already an immutable snapshot: its tables are copied and wrapped
     read-only). Replaces each context parameter Ref(name) with Const(context[name]); keeps the
-    token characters TokenChar(0..3), the columns (Unknown, Var) and the relational structure.
+    token characters TokenChar(0 .. length - 1), the columns (Unknown, Var) and the relational structure.
     Folds an operator whose operands are all constants (evaluation errors are left to run
     time) and Boolean constants in And/Or without skipping an operand that would have run
     before the constant decided the result. HasKey/Lookup/Row are not folded.
@@ -44,7 +48,6 @@ from .evaluate import EvalError, check_bool, eval_expr
 from .ir import ENV, And, Const, Env, HasKey, Join, Lookup, NonEmpty, Or, Ref, Row, Scan, Select, TokenChar, Unknown, Var
 from .relational import _symbols
 
-TOKEN_LENGTH = 4
 _RELATIONS = (Scan, Join, Select)
 
 
@@ -59,6 +62,7 @@ class Cache:
 @dataclass
 class Prepared:
     check: object  # the specialized check
+    length: int  # the number of token characters
     env: Env
     caches: dict  # relation node -> Cache
 
@@ -78,12 +82,12 @@ def _nodes(expr, kinds):
             yield from _nodes(getattr(expr, name), kinds)
 
 
-def _specialize(node, context):
+def _specialize(node, context, length):
     if node is None or isinstance(node, (Const, Unknown, Var)):
         return node
     if isinstance(node, TokenChar):
-        if not 0 <= node.index < TOKEN_LENGTH:
-            raise LoweringError(f"token character outside the {TOKEN_LENGTH}-character token: {node!r}")
+        if not 0 <= node.index < length:
+            raise LoweringError(f"token character outside the {length}-character token: {node!r}")
         return node
     if isinstance(node, Ref):
         if node.name == ENV:
@@ -92,14 +96,14 @@ def _specialize(node, context):
             return Const(context[node.name])
         raise LoweringError(f"unresolved parameter {node!r}")
     if isinstance(node, Scan):
-        return Scan(_specialize(node.table, context), tuple(_specialize(p, context) for p in node.pattern))
+        return Scan(_specialize(node.table, context, length), tuple(_specialize(p, context, length) for p in node.pattern))
     if isinstance(node, Join):
-        return Join(tuple(_specialize(m, context) for m in node.relations))
+        return Join(tuple(_specialize(m, context, length) for m in node.relations))
     if isinstance(node, Select):
-        return Select(_specialize(node.relation, context), _specialize(node.predicate, context))
+        return Select(_specialize(node.relation, context, length), _specialize(node.predicate, context, length))
     if isinstance(node, NonEmpty):
-        return NonEmpty(_specialize(node.items, context))
-    return _fold(_map_children(node, lambda child: _specialize(child, context)))
+        return NonEmpty(_specialize(node.items, context, length))
+    return _fold(_map_children(node, lambda child: _specialize(child, context, length)))
 
 
 def _fold(node):
@@ -177,13 +181,15 @@ def _relation(node, caches):
     return columns, deps
 
 
-def prepare(check, env, context):
+def prepare(check, env, context, length):
+    if not (isinstance(length, int) and length >= 0):
+        raise LoweringError(f"the token length is a non-negative integer: {length!r}")
     if not isinstance(env, Env):
         raise LoweringError(f"not an Env: {env!r}")
-    check = _specialize(check, dict(context))
+    check = _specialize(check, dict(context), length)
     caches = {}
     _check(check, caches)
-    prepared = Prepared(check, env, caches)
+    prepared = Prepared(check, length, env, caches)
     for node in caches:
         caches[node] = Cache(_produce(node, prepared, None))
     return prepared
@@ -193,8 +199,8 @@ def prepare(check, env, context):
 
 
 def accepts(prepared, token):
-    if not (isinstance(token, str) and len(token) == TOKEN_LENGTH):
-        raise EvalError(f"a token has {TOKEN_LENGTH} characters: {token!r}")
+    if not (isinstance(token, str) and len(token) == prepared.length):
+        raise EvalError(f"this check takes a {prepared.length}-character token: {token!r}")
     return _holds(prepared.check, prepared, token)
 
 

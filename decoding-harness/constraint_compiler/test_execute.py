@@ -67,13 +67,13 @@ class Fixture(unittest.TestCase):
         self.assertEqual(pairs(FIXTURE_ENV, "x", "D"), [("ab", "xy"), ("ac", "yz")])
 
     def test_expected_tokens(self):
-        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT)
+        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4)
         for token, expected in EXPECTED.items():
             with self.subTest(token):
                 self.assertEqual(accepts(prepared, token), expected)
 
     def test_matches_references(self):
-        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT)
+        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4)
         reference = check(Const("x"), Const("D"))
         for token in map("".join, itertools.product("abcxyz.!", repeat=4)):
             with self.subTest(token):
@@ -83,16 +83,16 @@ class Fixture(unittest.TestCase):
 
     def test_specialization_keeps_structure(self):
         # Parameters become constants; the token characters, columns and the Join remain.
-        self.assertEqual(prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT).check, check(Const("x"), Const("D")))
+        self.assertEqual(prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4).check, check(Const("x"), Const("D")))
 
     def test_caches_are_exactly_the_token_independent_relations(self):
-        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT)
+        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4)
         self.assertEqual(set(prepared.caches), {R} | set(R.relations))  # the Select uses c0, c1, c3
 
 
 class Reuse(unittest.TestCase):
     def test_independent_cursors(self):
-        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT)
+        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4)
         cache = prepared.caches[R]
         first, second = _cursor(cache), _cursor(cache)
         a1 = next(first)
@@ -109,7 +109,7 @@ class Reuse(unittest.TestCase):
         self.assertTrue(cache.exhausted)
 
     def test_continuation_after_early_success(self):
-        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT)
+        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4)
         cache = prepared.caches[R]
         self.assertTrue(accepts(prepared, "ab.x"))
         self.assertEqual(len(cache.buffer), 1)  # stopped at the first record
@@ -120,7 +120,7 @@ class Reuse(unittest.TestCase):
         self.assertIs(cache.buffer[0], first)
 
     def test_reuses_produced_records(self):
-        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT)
+        prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4)
         for token in EXPECTED:
             accepts(prepared, token)
         before = state(prepared)
@@ -137,7 +137,7 @@ class Reuse(unittest.TestCase):
         # cache is exhausted).
         buffers = []
         for tokens in (("ab.x", "ab!x", "zz.z"), ("ac.y", "ab.y", "zz.z")):
-            prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT)
+            prepared = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4)
             for token in tokens:
                 accepts(prepared, token)
             buffers.append({node: c.buffer for node, c in prepared.caches.items()})
@@ -147,8 +147,8 @@ class Reuse(unittest.TestCase):
 class EnvIsolation(unittest.TestCase):
     def test_preparations_are_independent(self):
         other_env = Env(types={}, variables={"x": "A"}, fields={("A", "ab"): "B", ("B", "xq"): "D"})
-        first = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT)
-        second = prepare(PARAMETERIZED, other_env, CONTEXT)
+        first = prepare(PARAMETERIZED, FIXTURE_ENV, CONTEXT, 4)
+        second = prepare(PARAMETERIZED, other_env, CONTEXT, 4)
         self.assertTrue(all(first.caches[n] is not second.caches[n] for n in first.caches))
         for token in ("ab.x", "ac.y", "ab.y", "ab.x", "ac.y"):  # interleaved
             with self.subTest(token):
@@ -158,7 +158,7 @@ class EnvIsolation(unittest.TestCase):
 
     def test_env_is_a_snapshot(self):
         fields = dict(FIXTURE_FIELDS)
-        prepared = prepare(PARAMETERIZED, Env(types={}, variables={"x": "A"}, fields=fields), CONTEXT)
+        prepared = prepare(PARAMETERIZED, Env(types={}, variables={"x": "A"}, fields=fields), CONTEXT, 4)
         fields[("B", "xz")] = "D"  # a later change to the caller's dictionary
         fields.pop(("A", "ab"))
         self.assertTrue(accepts(prepared, "ab.x"))
@@ -186,7 +186,7 @@ class CompilerOutput(unittest.TestCase):
     def test_agrees_with_reference(self):
         for name, args, env, alphabet in self.CASES:
             generated = compiled(*args)
-            prepared = prepare(generated, env, {})
+            prepared = prepare(generated, env, {}, 4)
             with self.subTest(name):
                 accepted = 0
                 for token in map("".join, itertools.product(alphabet, repeat=4)):
@@ -196,32 +196,32 @@ class CompilerOutput(unittest.TestCase):
                 self.assertGreater(accepted, 0)
 
     def test_example_tokens(self):
-        prepared = prepare(compiled(GRAMMAR, CHAIN, AFTER_X_DOT), self.EXAMPLE, {})
+        prepared = prepare(compiled(GRAMMAR, CHAIN, AFTER_X_DOT), self.EXAMPLE, {}, 4)
         self.assertEqual([accepts(prepared, t) for t in ("ab.c", "ax.c", "ab.z")], [True, False, False])
 
     def test_token_inside_first_field_name(self):
-        prepared = prepare(compiled(GRAMMAR, CHAIN, AFTER_X_DOT), ENV, {})
+        prepared = prepare(compiled(GRAMMAR, CHAIN, AFTER_X_DOT), ENV, {}, 4)
         self.assertTrue(accepts(prepared, "abcd"))  # x.abcd: only abcde continues it
 
     def test_wrapped_variable_ab(self):
-        prepared = prepare(compiled(WRAPPED_GRAMMAR, WRAPPED, BEFORE_WRAPPED), Env(types={}, variables={"ab": 1}, fields={}), {})
+        prepared = prepare(compiled(WRAPPED_GRAMMAR, WRAPPED, BEFORE_WRAPPED), Env(types={}, variables={"ab": 1}, fields={}), {}, 4)
         self.assertTrue(accepts(prepared, "(ab)"))
 
 
 class Specialization(unittest.TestCase):
     def test_folds_parameters_and_constants(self):
         rel = NonEmpty(Scan(VARIABLES, (Ref("receiver"), None)))
-        prepared = prepare(And((Eq(Ref("receiver"), Const("x")), Eq(c0, Concat((Const("a"), Const("b")))), rel)), FIXTURE_ENV, CONTEXT)
+        prepared = prepare(And((Eq(Ref("receiver"), Const("x")), Eq(c0, Concat((Const("a"), Const("b")))), rel)), FIXTURE_ENV, CONTEXT, 4)
         self.assertEqual(prepared.check, And((Eq(c0, Const("ab")), NonEmpty(Scan(VARIABLES, (Const("x"), None))))))
 
     def test_operands_before_a_deciding_constant_are_kept(self):
         rel = NonEmpty(Scan(VARIABLES, (Const("x"), None)))
-        prepared = prepare(And((rel, Eq(Ref("receiver"), Const("y")), rel)), FIXTURE_ENV, CONTEXT)
+        prepared = prepare(And((rel, Eq(Ref("receiver"), Const("y")), rel)), FIXTURE_ENV, CONTEXT, 4)
         self.assertEqual(prepared.check, And((rel, Const(False))))
 
     def test_failing_constant_operation_left_to_run_time(self):
         guarded = And((Eq(c0, Const("z")), Eq(After(Const("ab"), Const("x")), Const(""))))
-        prepared = prepare(guarded, FIXTURE_ENV, {})
+        prepared = prepare(guarded, FIXTURE_ENV, {}, 4)
         self.assertEqual(prepared.check, guarded)
         self.assertFalse(accepts(prepared, "ab.x"))  # short-circuits before the After
         with self.assertRaises(EvalError):
@@ -231,7 +231,7 @@ class Specialization(unittest.TestCase):
 class Unsupported(unittest.TestCase):
     def assertRejected(self, check, context=CONTEXT):
         with self.assertRaises(LoweringError):
-            prepare(check, FIXTURE_ENV, context)
+            prepare(check, FIXTURE_ENV, context, 4)
 
     def test_unresolved_parameter(self):
         self.assertRejected(PARAMETERIZED, {"receiver": "x"})
@@ -251,7 +251,7 @@ class Unsupported(unittest.TestCase):
         self.assertRejected(NonEmpty(Select(Scan(FIELDS, (t0, name1, None)), And((inner, Eq(name1, c0))))))
 
     def test_producer_error_is_not_end_of_stream(self):
-        prepared = prepare(NonEmpty(Scan(VARIABLES, (t0,))), FIXTURE_ENV, {})  # pattern too short
+        prepared = prepare(NonEmpty(Scan(VARIABLES, (t0,))), FIXTURE_ENV, {}, 4)  # pattern too short
         for _ in range(2):
             with self.assertRaises(EvalError):
                 accepts(prepared, "ab.x")
