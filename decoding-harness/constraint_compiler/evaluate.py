@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from .grammar import children
 from .ir import (
     ENV,
+    After,
     And,
     Any,
     Concat,
@@ -26,9 +27,12 @@ from .ir import (
     Or,
     PrefixFilter,
     Ref,
+    StartsWith,
     TextOnly,
+    TokenChar,
     Tuple,
     Unknown,
+    Var,
     validate,
 )
 
@@ -80,8 +84,8 @@ def _match_filter(items, pattern, expr):
 def eval_expr(expr, env, scope, text_of):
     """Evaluates an expression. `scope` maps temporary names to values; `text_of` resolves a
     matched-text reference: Ref(child, "text") in rule semantics, LeafText(path) in summaries,
-    Unknown in prefixified constraints.
-    Shared by the reference and summary evaluators."""
+    Unknown in prefixified constraints; Unknown, Var (a column) and TokenChar in token-check
+    plans. Shared by the reference and summary evaluators and plan.run."""
     if isinstance(expr, Const):
         return expr.value
     if isinstance(expr, Ref):
@@ -90,7 +94,7 @@ def eval_expr(expr, env, scope, text_of):
         if expr.attr is not None:
             return text_of(expr)
         return scope[expr.name]
-    if isinstance(expr, (LeafText, Unknown)):
+    if isinstance(expr, (LeafText, Unknown, Var, TokenChar)):
         return text_of(expr)
     if isinstance(expr, Any):
         raise NotImplementedError("evaluating Any (an existential over strings) is not supported yet")
@@ -147,6 +151,16 @@ def eval_expr(expr, env, scope, text_of):
         return False
     if isinstance(expr, Eq):
         return eval_expr(expr.left, env, scope, text_of) == eval_expr(expr.right, env, scope, text_of)
+    if isinstance(expr, (After, StartsWith)):
+        text = eval_expr(expr.text, env, scope, text_of)
+        prefix = eval_expr(expr.prefix, env, scope, text_of)
+        if not (isinstance(text, str) and isinstance(prefix, str)):
+            raise EvalError(f"{expr!r}: not strings: {text!r}, {prefix!r}")
+        if isinstance(expr, StartsWith):
+            return text.startswith(prefix)
+        if not text.startswith(prefix):
+            raise EvalError(f"{expr!r}: {text!r} does not start with {prefix!r}")
+        return text[len(prefix):]
     raise IRError(f"not an expression: {expr!r}")
 
 

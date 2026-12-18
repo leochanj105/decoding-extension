@@ -47,7 +47,8 @@ class Const:
 @dataclass(frozen=True)
 class Ref:
     """Ref("t"): a Let temporary. Ref("c", "text"): the matched text of child c.
-    Ref(ENV, "variables"): an Env table."""
+    Ref(ENV, "variables"): an Env table. In a token check given to execute.prepare, Ref("p")
+    is a context parameter that prepare replaces with its value."""
 
     name: str
     attr: Union[str, None] = None
