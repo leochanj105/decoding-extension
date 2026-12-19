@@ -14,11 +14,15 @@ the Env, as bytes; a token is allowed iff some complete string starts with the c
 prefix followed by the token. Masks are compared bit by bit, reporting the differing ids.
 Qwen tests need data/qwen2.5-coder-0.5b-instruct (scripts/fetch_tokenizer.sh) and
 build/dump_tokenizer_info; they are skipped without them.
+The Continuation tests run three times: with eager precomputation (the default) and, in the
+classes at the end, without precomputation (...NoPrecompute) and with lazy shared results
+(...Lazy).
 """
 
 import itertools
 import re
 import unittest
+from unittest import mock
 
 from .compact import LoweringError, completion_query, optimize
 from .evaluate import EvalError
@@ -279,6 +283,63 @@ class Qwen(MaskAssertions):
             with self.subTest(name):
                 mask = token_mask(source(grammar, summaries, state, env), self.vocabulary, self.trie)
                 self.assertMask(mask, expected_mask(self.vocabulary, complete, prefix))
+
+
+# The same tests without precomputation (the existing path) and with lazy shared results
+
+
+class _NoPrecompute:
+    MODE = "off"
+
+    def setUp(self):
+        patcher = mock.patch.object(Continuation, "default_precompute", self.MODE)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+
+class _Lazy(_NoPrecompute):
+    MODE = "lazy"
+
+
+class CanContinueNoPrecompute(_NoPrecompute, CanContinue):
+    pass
+
+
+class JoinedFixtureNoPrecompute(_NoPrecompute, JoinedFixture):
+    pass
+
+
+class StopNoPrecompute(_NoPrecompute, Stop):
+    pass
+
+
+class SyntheticMasksNoPrecompute(_NoPrecompute, SyntheticMasks):
+    pass
+
+
+class QwenNoPrecompute(_NoPrecompute, Qwen):
+    pass
+
+
+class CanContinueLazy(_Lazy, CanContinue):
+    pass
+
+
+class JoinedFixtureLazy(_Lazy, JoinedFixture):
+    pass
+
+
+class StopLazy(_Lazy, Stop):
+    pass
+
+
+class SyntheticMasksLazy(_Lazy, SyntheticMasks):
+    pass
+
+
+class QwenLazy(_Lazy, Qwen):
+    pass
 
 
 if __name__ == "__main__":

@@ -234,6 +234,16 @@ class Select:
 
 
 @dataclass(frozen=True)
+class Materialized:
+    """A precomputation boundary (precompute.py) around a relation with no token inputs: the
+    same rows as `relation`. Relational rewrites (select's pushdown, prune) treat it as one
+    opaque relation and never split it; execute.prepare removes the marker, and the
+    relation's complete rows are cached once and shared by the checks of a Continuation."""
+
+    relation: TypingAny
+
+
+@dataclass(frozen=True)
 class ProjectText:
     """The set {text[row] | row in relation}; columns not in `text` are projected away."""
 

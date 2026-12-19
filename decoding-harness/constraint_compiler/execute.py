@@ -2,6 +2,7 @@
 
     prepared = prepare(check, env, context, length)    once per (check, Env snapshot, context, length)
     accepted = accepts(prepared, token)                once per token of that length
+    prepare(..., caches=shared)                        several checks share one cache dictionary
 
 `length` is explicit: the number of token characters the check was built for (TokenChar(0)
 .. TokenChar(length - 1)). It is not inferred from the TokenChars that survive in the
@@ -14,6 +15,7 @@ prepare
     Fixes the Env (an Env is already an immutable snapshot: its tables are copied and wrapped
     read-only). Replaces each context parameter Ref(name) with Const(context[name]); keeps the
     token characters TokenChar(0 .. length - 1), the columns (Unknown, Var) and the relational structure.
+    Removes Materialized markers (precomputation boundaries; the relation stays as is).
     Folds an operator whose operands are all constants (evaluation errors are left to run
     time) and Boolean constants in And/Or without skipping an operand that would have run
     before the constant decided the result. HasKey/Lookup/Row are not folded.
@@ -36,7 +38,9 @@ Lazy reuse
     cursor: buffered records first, then the shared producer advanced one record at a time
     (each one buffered), then end of stream. The producer runs without a token, so it cannot
     capture token bindings; an early success leaves it suspended for later tokens. Equal
-    relation nodes share one cache.
+    relation nodes share one cache. Checks prepared with the same `caches` dictionary (the
+    same Env and context: one mask.Continuation) also share their caches: a cache is created
+    only for a relation that has none there yet.
 
 A correctness and reuse baseline: a cache may eventually buffer a whole join.
 """
@@ -45,10 +49,17 @@ from dataclasses import dataclass, field
 
 from .compact import LoweringError, _map_children
 from .evaluate import EvalError, check_bool, eval_expr
-from .ir import ENV, And, Const, Env, HasKey, Join, Lookup, NonEmpty, Or, Ref, Row, Scan, Select, TokenChar, Unknown, Var
+from .ir import ENV, And, Const, Env, HasKey, Join, Lookup, Materialized, NonEmpty, Or, Ref, Row, Scan, Select, TokenChar, Unknown, Var
 from .relational import _symbols
 
 _RELATIONS = (Scan, Join, Select)
+
+# Optional profiling counters (bench_masks.py). None in normal runs; when a
+# collections.Counter, evaluation increments: scan_rows (base-table records visited),
+# select_predicates, join_pairs (candidate record pairs a join examines), produced_cached
+# and produced_token (records a producer yields, without / with a token), cache_appends,
+# cache_reads (records read through cursors; replayed = cache_reads - cache_appends).
+STATS = None
 
 
 @dataclass
@@ -95,6 +106,8 @@ def _specialize(node, context, length):
         if node.attr is None and node.name in context:
             return Const(context[node.name])
         raise LoweringError(f"unresolved parameter {node!r}")
+    if isinstance(node, Materialized):
+        return _specialize(node.relation, context, length)
     if isinstance(node, Scan):
         return Scan(_specialize(node.table, context, length), tuple(_specialize(p, context, length) for p in node.pattern))
     if isinstance(node, Join):
@@ -181,18 +194,26 @@ def _relation(node, caches):
     return columns, deps
 
 
-def prepare(check, env, context, length):
+def prepare(check, env, context, length, caches=None):
     if not (isinstance(length, int) and length >= 0):
         raise LoweringError(f"the token length is a non-negative integer: {length!r}")
     if not isinstance(env, Env):
         raise LoweringError(f"not an Env: {env!r}")
     check = _specialize(check, dict(context), length)
-    caches = {}
-    _check(check, caches)
+    found = {}
+    _check(check, found)
+    caches = {} if caches is None else caches
     prepared = Prepared(check, length, env, caches)
-    for node in caches:
-        caches[node] = Cache(_produce(node, prepared, None))
+    for node in found:
+        if node not in caches:
+            caches[node] = Cache(_produce(node, prepared, None))
     return prepared
+
+
+def fill(cache):
+    """Produces every record of a cache now (precomputation). Errors propagate."""
+    for _ in _cursor(cache):
+        pass
 
 
 # Evaluation
@@ -237,6 +258,8 @@ def _cursor(cache):
     i = 0
     while True:
         if i < len(cache.buffer):
+            if STATS is not None:
+                STATS["cache_reads"] += 1
             yield cache.buffer[i]
             i += 1
         elif cache.exhausted:
@@ -250,6 +273,8 @@ def _advance(cache):
         raise cache.error
     try:
         cache.buffer.append(next(cache.producer))
+        if STATS is not None:
+            STATS["cache_appends"] += 1
     except StopIteration:
         cache.exhausted = True
     except Exception as error:
@@ -261,15 +286,26 @@ def _produce(node, prepared, token):
     if isinstance(node, Scan):
         table = _value(node.table, {}, prepared.env, token)
         for key, value in table.items():
+            if STATS is not None:
+                STATS["scan_rows"] += 1
             record = _match(node.pattern, (key if isinstance(key, tuple) else (key,)) + (value,))
             if record is not None:
+                if STATS is not None:
+                    STATS["produced_token" if token is not None else "produced_cached"] += 1
                 yield record
     elif isinstance(node, Select):
         for record in _records(node.relation, prepared, token):
+            if STATS is not None:
+                STATS["select_predicates"] += 1
             if check_bool(_value(node.predicate, record, prepared.env, token), node.predicate):
+                if STATS is not None:
+                    STATS["produced_token" if token is not None else "produced_cached"] += 1
                 yield record
     else:
-        yield from _join(node.relations, {}, prepared, token)
+        for record in _join(node.relations, {}, prepared, token):
+            if STATS is not None:
+                STATS["produced_token" if token is not None else "produced_cached"] += 1
+            yield record
 
 
 def _match(pattern, items):
@@ -290,5 +326,7 @@ def _join(members, record, prepared, token):
         yield record
         return
     for other in _records(members[0], prepared, token):
+        if STATS is not None:
+            STATS["join_pairs"] += 1
         if all(record[c] == v for c, v in other.items() if c in record):
             yield from _join(members[1:], {**record, **other}, prepared, token)

@@ -18,7 +18,7 @@ Shapes outside the supported fragment raise LoweringError naming the shape.
 import re
 
 from .compact import LoweringError, _fresh, _map_children
-from .ir import After, And, Any, Concat, Const, Eq, HasKey, IRError, Join, Match, NonEmpty, Or, ProjectText, Query, Row, Scan, Select, StartsWith, TokenChar, Tuple, Unknown, Var
+from .ir import After, And, Any, Concat, Const, Eq, HasKey, IRError, Join, Match, Materialized, NonEmpty, Or, ProjectText, Query, Row, Scan, Select, StartsWith, TokenChar, Tuple, Unknown, Var
 from .summary import concat
 
 TRUE, FALSE = Const(True), Const(False)
@@ -204,7 +204,7 @@ def _columns(relation):
     """The columns a relation supplies."""
     if isinstance(relation, Scan):
         return {c for c in relation.pattern if isinstance(c, (Unknown, Var))}
-    if isinstance(relation, Select):
+    if isinstance(relation, (Select, Materialized)):
         return _columns(relation.relation)
     return set().union(*(_columns(r) for r in relation.relations))
 
@@ -216,6 +216,8 @@ def _facts(relation):
         return set()
     if isinstance(relation, Join):
         return set().union(*(_facts(r) for r in relation.relations))
+    if isinstance(relation, Materialized):
+        return _facts(relation.relation)
     p = relation.predicate
     own = set(p.conditions) if isinstance(p, And) else {p}
     return {a for a in own if not isinstance(a, Or)} | _facts(relation.relation)
@@ -253,11 +255,15 @@ def select(relation, predicate):
 def prune(relation, used):
     """N3: a column that appears exactly once across all Scan patterns and is not in `used`
     (the predicates' and the output text's columns) becomes None. A column that appears twice
-    is an equality (a join, or e.g. Scan(F, (t, name, t))) and is kept."""
+    is an equality (a join, or e.g. Scan(F, (t, name, t))) and is kept. A Materialized
+    relation is left unchanged; each of its columns counts once."""
     counts = {}
 
     def count(r):
-        if isinstance(r, Scan):
+        if isinstance(r, Materialized):
+            for c in _columns(r):
+                counts[c] = counts.get(c, 0) + 1
+        elif isinstance(r, Scan):
             for c in r.pattern:
                 if isinstance(c, (Unknown, Var)):
                     counts[c] = counts.get(c, 0) + 1
@@ -273,6 +279,8 @@ def prune(relation, used):
     drop = {c for c, k in counts.items() if k == 1 and c not in used}
 
     def rebuild(r):
+        if isinstance(r, Materialized):
+            return r
         if isinstance(r, Scan):
             return Scan(r.table, tuple(None if c in drop else c for c in r.pattern))
         if isinstance(r, Select):
@@ -280,6 +288,68 @@ def prune(relation, used):
         return Join(tuple(rebuild(m) for m in r.relations))
 
     return rebuild(relation)
+
+
+# Precomputation boundaries (used by precompute.py)
+
+
+def independent_relations(relation):
+    """The maximal token-independent Join and Select subtrees of `relation`, top-down. A
+    subtree is token-independent when it contains no TokenChar (the token is the only external
+    input; context parameters are fixed per Continuation) and each Select inside it uses only
+    columns bound by Scans inside that Select. A bare Scan is not returned (execute already
+    caches it)."""
+
+    def independent(r):
+        if any(True for _ in _token_chars(r)):
+            return False
+        return all(_symbols(s.predicate, set()) <= _columns(s.relation) for s in _selects(r))
+
+    if isinstance(relation, Scan):
+        return []
+    if independent(relation):
+        return [relation]
+    if isinstance(relation, Join):
+        return [s for m in relation.relations for s in independent_relations(m)]
+    if isinstance(relation, Select):
+        return independent_relations(relation.relation)
+    return []
+
+
+def _selects(r):
+    if isinstance(r, Select):
+        yield r
+        yield from _selects(r.relation)
+    elif isinstance(r, Join):
+        for m in r.relations:
+            yield from _selects(m)
+
+
+def _token_chars(expr):
+    if isinstance(expr, TokenChar):
+        yield expr
+    elif isinstance(expr, tuple):
+        for item in expr:
+            yield from _token_chars(item)
+    elif hasattr(expr, "__dataclass_fields__") and not isinstance(expr, Const):
+        for name in expr.__dataclass_fields__:
+            yield from _token_chars(getattr(expr, name))
+
+
+def with_boundaries(query, subtrees):
+    """`query` (ProjectText) with each relation subtree in `subtrees` wrapped in Materialized."""
+    subtrees = set(subtrees)
+
+    def wrap(r):
+        if r in subtrees:
+            return Materialized(r)
+        if isinstance(r, Join):
+            return Join(tuple(wrap(m) for m in r.relations))
+        if isinstance(r, Select):
+            return Select(wrap(r.relation), r.predicate)
+        return r
+
+    return ProjectText(wrap(query.relation), query.text)
 
 
 # Lowering a completion query
