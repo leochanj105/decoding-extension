@@ -536,6 +536,12 @@ def _check_production(p, grammar):
         raise SourceError(f"{where}: locals {sorted(p.locals - constrained)} occur in no constraint")
     if constrained - bound - p.locals:
         raise SourceError(f"{where}: {sorted(constrained - bound - p.locals)} occur only in where and are not declared locals")
+    return kinds
+
+
+def variable_kinds(grammar, production):
+    """The value kind of each variable of `production`, by name (validating the production)."""
+    return _check_production(production, grammar)
 
 
 def _kind_of(term, kinds):

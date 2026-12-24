@@ -1,0 +1,182 @@
+CanFinish_expr : (Env, Type)
+CanFinish_expr =
+    Project[E, T](
+        CanFinish_atom(E, U)
+        Join CanFinish_tail(E, U, T)
+        Join InDomain[Env](E)
+        Join InDomain[Type](T)
+        Join InDomain[Type](U))
+
+CanFinish_atom : (Env, Type)
+CanFinish_atom =
+    Project[E, T](
+        Lexeme[identifier](x)
+        Join Var(E, x, T)
+        Join InDomain[Env](E)
+        Join InDomain[Type](T)
+        Join InDomain[Name](x))
+    Union Project[E, T](
+        CanFinish_literal(E, T)
+        Join InDomain[Env](E)
+        Join InDomain[Type](T))
+    Union Project[E, T](
+        CanFinish_expr(E, T)
+        Join InDomain[Env](E)
+        Join InDomain[Type](T))
+    Union Project[E, T](
+        CanFinish_function_path(p)
+        Join CanFinish_args(E, Ts)
+        Join Func(E, p, Ts, T)
+        Join InDomain[Env](E)
+        Join InDomain[Type](T)
+        Join InDomain[List[Name]](p)
+        Join InDomain[List[Type]](Ts))
+
+CanFinish_tail : (Env, Type, Type)
+CanFinish_tail =
+    Project[E, U, T](
+        U = T
+        Join InDomain[Env](E)
+        Join InDomain[Type](U)
+        Join InDomain[Type](T))
+    Union Project[E, U, T](
+        Lexeme[identifier](f)
+        Join CanFinish_tail(E, V, T)
+        Join Field(E, U, f, V)
+        Join InDomain[Env](E)
+        Join InDomain[Type](U)
+        Join InDomain[Type](T)
+        Join InDomain[Name](f)
+        Join InDomain[Type](V))
+    Union Project[E, U, T](
+        Lexeme[identifier](m)
+        Join CanFinish_args(E, Ts)
+        Join CanFinish_tail(E, V, T)
+        Join Method(E, U, m, Ts, V)
+        Join InDomain[Env](E)
+        Join InDomain[Type](U)
+        Join InDomain[Type](T)
+        Join InDomain[Name](m)
+        Join InDomain[List[Type]](Ts)
+        Join InDomain[Type](V))
+
+CanFinish_args : (Env, List[Type])
+CanFinish_args =
+    Project[E, []](
+        InDomain[Env](E)
+        Join InDomain[List[Type]]([]))
+    Union Project[E, [T | Ts]](
+        CanFinish_expr(E, T)
+        Join CanFinish_arg_tail(E, Ts)
+        Join InDomain[Env](E)
+        Join InDomain[List[Type]]([T | Ts])
+        Join InDomain[Type](T)
+        Join InDomain[List[Type]](Ts))
+
+CanFinish_arg_tail : (Env, List[Type])
+CanFinish_arg_tail =
+    Project[E, []](
+        InDomain[Env](E)
+        Join InDomain[List[Type]]([]))
+    Union Project[E, []](
+        InDomain[Env](E)
+        Join InDomain[List[Type]]([]))
+    Union Project[E, [T | Ts]](
+        CanFinish_expr(E, T)
+        Join CanFinish_arg_tail(E, Ts)
+        Join InDomain[Env](E)
+        Join InDomain[List[Type]]([T | Ts])
+        Join InDomain[Type](T)
+        Join InDomain[List[Type]](Ts))
+
+CanFinish_literal : (Env, Type)
+CanFinish_literal =
+    Project[E, bool](
+        InDomain[Env](E)
+        Join InDomain[Type](bool))
+    Union Project[E, bool](
+        InDomain[Env](E)
+        Join InDomain[Type](bool))
+    Union Project[E, unit](
+        InDomain[Env](E)
+        Join InDomain[Type](unit))
+    Union Project[E, usize](
+        Lexeme[USIZE](s)
+        Join ValidUsize(E, s)
+        Join InDomain[Env](E)
+        Join InDomain[Type](usize)
+        Join InDomain[Digits](s))
+
+CanFinish_function_path : (List[Name])
+CanFinish_function_path =
+    Project[[x | xs]](
+        Lexeme[identifier](x)
+        Join CanFinish_path_tail(xs)
+        Join InDomain[List[Name]]([x | xs])
+        Join InDomain[Name](x)
+        Join InDomain[List[Name]](xs))
+
+CanFinish_path_tail : (List[Name])
+CanFinish_path_tail =
+    Project[[]](
+        InDomain[List[Name]]([]))
+    Union Project[[x | xs]](
+        Lexeme[identifier](x)
+        Join CanFinish_path_tail(xs)
+        Join InDomain[List[Name]]([x | xs])
+        Join InDomain[Name](x)
+        Join InDomain[List[Name]](xs))
+
+CanFinishEmpty_expr : (Env, Type)
+CanFinishEmpty_expr =
+    Project[E, T](
+        CanFinishEmpty_atom(E, U)
+        Join CanFinishEmpty_tail(E, U, T)
+        Join InDomain[Env](E)
+        Join InDomain[Type](T)
+        Join InDomain[Type](U))
+
+CanFinishEmpty_atom : (Env, Type)
+CanFinishEmpty_atom =
+    Project[E, T](
+        CanFinishEmpty_literal(E, T)
+        Join InDomain[Env](E)
+        Join InDomain[Type](T))
+
+CanFinishEmpty_tail : (Env, Type, Type)
+CanFinishEmpty_tail =
+    Project[E, U, T](
+        U = T
+        Join InDomain[Env](E)
+        Join InDomain[Type](U)
+        Join InDomain[Type](T))
+
+CanFinishEmpty_args : (Env, List[Type])
+CanFinishEmpty_args =
+    Project[E, []](
+        InDomain[Env](E)
+        Join InDomain[List[Type]]([]))
+    Union Project[E, [T | Ts]](
+        CanFinishEmpty_expr(E, T)
+        Join CanFinishEmpty_arg_tail(E, Ts)
+        Join InDomain[Env](E)
+        Join InDomain[List[Type]]([T | Ts])
+        Join InDomain[Type](T)
+        Join InDomain[List[Type]](Ts))
+
+CanFinishEmpty_arg_tail : (Env, List[Type])
+CanFinishEmpty_arg_tail =
+    Project[E, []](
+        InDomain[Env](E)
+        Join InDomain[List[Type]]([]))
+
+CanFinishEmpty_literal : (Env, Type)
+CanFinishEmpty_literal = Empty
+
+CanFinishEmpty_function_path : (List[Name])
+CanFinishEmpty_function_path = Empty
+
+CanFinishEmpty_path_tail : (List[Name])
+CanFinishEmpty_path_tail =
+    Project[[]](
+        InDomain[List[Name]]([]))
