@@ -130,6 +130,8 @@ DOMAINS = {
     PATH: Suffixes((("Func", 1),)),  # function paths and their suffixes
 }
 
+USIZE_LITERAL = prod("literal", (E, Constant(USIZE, TYPE)), [rule_ref("USIZE", s)], [RelationRef("ValidUsize", (E, s))])
+
 PRODUCTIONS = (
     prod("expr", (E, T), [rule_ref("atom", E, U), rule_ref("tail", E, U, T)]),
 
@@ -155,7 +157,7 @@ PRODUCTIONS = (
     prod("literal", (E, Constant(BOOL, TYPE)), [LiteralText("true")]),
     prod("literal", (E, Constant(BOOL, TYPE)), [LiteralText("false")]),
     prod("literal", (E, Constant(UNIT, TYPE)), [LiteralText("("), LiteralText(")")]),
-    prod("literal", (E, Constant(USIZE, TYPE)), [rule_ref("USIZE", s)], [RelationRef("ValidUsize", (E, s))]),
+    USIZE_LITERAL,
 
     prod("function_path", (Cons(x, xs),), [rule_ref("identifier", x), rule_ref("path_tail", xs)]),
     prod("path_tail", (Nil(PATH),)),
@@ -163,3 +165,9 @@ PRODUCTIONS = (
 )
 
 GRAMMAR = Grammar(SIGNATURES, LEXICAL, PRODUCTIONS, RELATIONS, DOMAINS)
+
+# The same fragment without literal(E,Usize) ::= USIZE(s) where ValidUsize(E,s): USIZE
+# captures a group of the token (not the whole text) and ValidUsize would need a search over
+# digit strings, both outside the reference solver's initial scope (equation_solver.py).
+EXPR_GRAMMAR_WITHOUT_USIZE = Grammar(SIGNATURES, LEXICAL, tuple(p for p in PRODUCTIONS if p is not USIZE_LITERAL),
+                                     RELATIONS, DOMAINS)

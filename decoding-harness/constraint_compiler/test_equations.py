@@ -184,33 +184,36 @@ class LayoutAndCycles(unittest.TestCase):
         self.assertEqual(branch.atoms, (summary(FINISH, "loop", E), InDomain(ENV_KIND, E)))
 
 
-class NonTypeGrammar(unittest.TestCase):
-    """Places, roads and labels: no Type, Var or Field; same translation."""
+PLACE, LABEL = ValueKind("Place"), ValueKind("Label")
+PLACES = ListOf(PLACE)
+A, B, C, P, Ps, l, n = (Variable(v) for v in ("A", "B", "C", "P", "Ps", "l", "n"))
 
-    PLACE, LABEL = ValueKind("Place"), ValueKind("Label")
-    PLACES = ListOf(PLACE)
-    A, B, C, P, Ps, l, n = (Variable(v) for v in ("A", "B", "C", "P", "Ps", "l", "n"))
+
+def routing_grammar():
+    """Places, roads and labels: no Type, Var or Field."""
+    return Grammar(
+        signatures=(RuleSignature("walk", (ENV_KIND, PLACE, PLACE)), RuleSignature("stops", (ENV_KIND, PLACES))),
+        lexical=(LexicalRule("label", LABEL, r"[a-z]*"),),  # the regex accepts "", the domain does not
+        productions=(
+            prod("walk", (E, A, B), [], [Equal(A, B)]),
+            prod("walk", (E, A, B), [LiteralText("->"), rule_ref("label", l), rule_ref("walk", E, C, B)],
+                 [RelationRef("Road", (E, A, l, C))]),
+            prod("stops", (E, Nil(PLACES))),
+            prod("stops", (E, Cons(P, Ps)), [rule_ref("label", n), rule_ref("stops", E, Ps)],
+                 [RelationRef("Named", (E, n, P))]),
+        ),
+        relations=(RelationSignature("Road", (ENV_KIND, PLACE, LABEL, PLACE), "env"),
+                   RelationSignature("Named", (ENV_KIND, LABEL, PLACE), "env"),
+                   RelationSignature("Tour", (ENV_KIND, PLACES), "env")),
+        domains={ENV_KIND: TheEnv(), PLACE: EnvAtoms(), LABEL: Strings(r"[a-z]+"), PLACES: Suffixes((("Tour", 1),))},
+    )
+
+
+class NonTypeGrammar(unittest.TestCase):
+    """The routing grammar: same translation, no fragment-specific names."""
 
     def grammar(self):
-        A, B, C, P, Ps, l, n = self.A, self.B, self.C, self.P, self.Ps, self.l, self.n
-        return Grammar(
-            signatures=(RuleSignature("walk", (ENV_KIND, self.PLACE, self.PLACE)),
-                        RuleSignature("stops", (ENV_KIND, self.PLACES))),
-            lexical=(LexicalRule("label", self.LABEL, r"[a-z]*"),),  # the regex accepts "", the domain does not
-            productions=(
-                prod("walk", (E, A, B), [], [Equal(A, B)]),
-                prod("walk", (E, A, B), [LiteralText("->"), rule_ref("label", l), rule_ref("walk", E, C, B)],
-                     [RelationRef("Road", (E, A, l, C))]),
-                prod("stops", (E, Nil(self.PLACES))),
-                prod("stops", (E, Cons(P, Ps)), [rule_ref("label", n), rule_ref("stops", E, Ps)],
-                     [RelationRef("Named", (E, n, P))]),
-            ),
-            relations=(RelationSignature("Road", (ENV_KIND, self.PLACE, self.LABEL, self.PLACE), "env"),
-                       RelationSignature("Named", (ENV_KIND, self.LABEL, self.PLACE), "env"),
-                       RelationSignature("Tour", (ENV_KIND, self.PLACES), "env")),
-            domains={ENV_KIND: TheEnv(), self.PLACE: EnvAtoms(), self.LABEL: Strings(r"[a-z]+"),
-                     self.PLACES: Suffixes((("Tour", 1),))},
-        )
+        return routing_grammar()
 
     def test_translation(self):
         system = completion_equations(self.grammar())
@@ -275,8 +278,8 @@ CanFinishEmpty_stops =
         # label accepts "" by its regex, so the empty-mode branch exists; the Label domain
         # ([a-z]+) excludes "", which only the guard expresses.
         branch = completion_equations(self.grammar()).equation("CanFinishEmpty_stops").branches[1]
-        self.assertEqual(branch.atoms[0], Apply(EmptyLexeme("label"), (self.n,)))
-        self.assertIn(InDomain(self.LABEL, self.n), branch.atoms)
+        self.assertEqual(branch.atoms[0], Apply(EmptyLexeme("label"), (n,)))
+        self.assertIn(InDomain(LABEL, n), branch.atoms)
 
 
 if __name__ == "__main__":
