@@ -19,8 +19,9 @@ Cursor (one production occurrence):
                   continuation
     continuation  the parent occurrence, positioned at the RuleRef this occurrence expands, or
                   None at the root
-    partial       text scanned inside body item `position`, a whole-text (group 0) lexical
-                  capture, or None (a boundary)
+    partial       text scanned inside body item `position`, or None (a boundary): inside a
+                  whole-text (group 0) lexical capture, its text so far; inside literal text, a
+                  proper prefix of that text
 
 Templates (position_template, cached per grammar, production and position; reusable):
     constraints   the production's where constraints and domain guards
@@ -43,7 +44,8 @@ after the current one; each non-top frame's current RuleRef arguments are equate
 next frame's head; the root contributes its requirement. The top frame contributes, at a
 boundary, the completion of its items from `position`; inside a partial capture t of lexical
 rule L, Lexeme[L](t) and StartsWith(t, partial) (COMPLETE) or t = partial (STOP), then the items
-after it. Mode COMPLETE asks for some eventual completion; STOP asks whether the whole
+after it; inside literal text, the items after it (COMPLETE: the rest of the literal is fixed
+text) or nothing (STOP: impossible, the literal is unfinished). Mode COMPLETE asks for some eventual completion; STOP asks whether the whole
 continuation can end with no further input (empty-completion conditions throughout).
 Alternative cursors are combined with OR (can_complete, can_stop).
 
@@ -259,10 +261,15 @@ def _top_rest(grammar, cursor, mode):
     if cursor.partial is None:
         return template.rest(mode)
     item = _item(cursor)
+    if isinstance(item, LiteralText):
+        partial = cursor.partial
+        if not (isinstance(partial, str) and 0 < len(partial) < len(item.text) and item.text.startswith(partial)):
+            raise SourceError(f"partial {partial!r} is not a proper prefix of literal {item.text!r}")
+        return None if mode == STOP else position_template(grammar, cursor.production, cursor.position + 1).rest(mode)
     callee = grammar.signature(item.rule) if isinstance(item, RuleRef) else None
     if not isinstance(callee, LexicalRule):
-        raise Unsupported(f"a partial text is supported only inside a lexical item, not item {cursor.position} "
-                          f"of {cursor.production.rule!r}")
+        raise Unsupported(f"a partial text is supported only inside a lexical item or literal text, not item "
+                          f"{cursor.position} of {cursor.production.rule!r}")
     if callee.group != 0:
         raise Unsupported(f"partial capture in lexical rule {callee.name!r}: group {callee.group}; only "
                           "whole-text captures (group 0) are supported")

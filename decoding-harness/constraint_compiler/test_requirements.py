@@ -430,8 +430,24 @@ class TemplatesAndScope(unittest.TestCase):
         usize = FULL_GRAMMAR.alternatives("literal")[3]  # USIZE(s): capture group 1
         with self.assertRaisesRegex(Unsupported, "only whole-text captures"):
             prefix_query(FULL_GRAMMAR, Cursor(usize, 0, partial="12"))
-        paren = Cursor(EXPR.alternatives("atom")[2], 0, partial="(")  # literal text
-        with self.assertRaisesRegex(Unsupported, "only inside a lexical item"):
+
+    def test_partial_literal_text(self):
+        # literal(E, Bool) ::= "true" with "tr" scanned: the rest of the literal is fixed text.
+        true = EXPR.alternatives("literal")[0]
+        root = Cursor(EXPR.alternatives("expr")[0], 0, (), type_requirement(BOOL))
+        literal = replace(enter_child(EXPR, enter_child(EXPR, root, 1), 0), partial="tr")
+        self.assertIs(literal.production, true)
+        relations = summaries(EXPR, PICK_ENV)
+        self.assertTrue(can_complete(EXPR, [literal], PICK_ENV, relations))
+        self.assertFalse(can_stop(EXPR, [literal], PICK_ENV, relations))  # "ue" is still needed
+        root = replace(root, requirement=type_requirement(LINE))
+        line = replace(enter_child(EXPR, enter_child(EXPR, root, 1), 0), partial="tr")
+        self.assertFalse(can_complete(EXPR, [line], PICK_ENV, relations))  # true is not a line
+        for bad in ("true", "x", ""):  # not a proper prefix
+            with self.assertRaises(SourceError):
+                prefix_query(EXPR, replace(literal, partial=bad))
+        paren = Cursor(EXPR.alternatives("atom")[2], 0, partial="(")  # the literal "(" fully consumed
+        with self.assertRaisesRegex(SourceError, "not a proper prefix"):
             prefix_query(EXPR, paren)
 
     def test_mismatched_continuation_is_rejected(self):
