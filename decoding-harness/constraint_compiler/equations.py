@@ -118,6 +118,15 @@ class InDomain:
 
 
 @dataclass(frozen=True)
+class StartsWith:
+    """The text value of `term` starts with the string `prefix` (a filter; used by prefix
+    queries for a partially scanned lexical capture, not by completion equations)."""
+
+    term: Any
+    prefix: str
+
+
+@dataclass(frozen=True)
 class Branch:
     head: tuple  # the production's head terms
     atoms: tuple  # a conjunction
@@ -159,34 +168,55 @@ def _accepts_empty(lexical):
     return re.fullmatch(lexical.pattern, "") is not None and "" not in lexical.reserved
 
 
-def _branch(p, mode, grammar):
-    """The production's branch in `mode`, or None if the branch is impossible."""
-    kinds = variable_kinds(grammar, p)
-    atoms, captures = [], []
-    for item in p.body:
-        if isinstance(item, LiteralText):
-            if mode == EMPTY:
-                return None
-            continue
-        callee = grammar.signature(item.rule)
-        if isinstance(callee, LexicalRule):
-            if mode == EMPTY and not _accepts_empty(callee):
-                return None
-            atoms.append(Apply((Lexeme if mode == FINISH else EmptyLexeme)(callee.name), item.args))
-            captures.append(InDomain(callee.kind, item.args[0]))
-        else:
-            atoms.append(Apply(Summary(mode, item.rule), item.args))
+def item_atoms(item, mode, grammar):
+    """The atoms of one body item in `mode`, or None if the item makes the branch impossible
+    (literal text or a lexical rule rejecting "" in EMPTY mode)."""
+    if isinstance(item, LiteralText):
+        return None if mode == EMPTY else ()
+    callee = grammar.signature(item.rule)
+    if isinstance(callee, LexicalRule):
+        if mode == EMPTY and not _accepts_empty(callee):
+            return None
+        return (Apply((Lexeme if mode == FINISH else EmptyLexeme)(callee.name), item.args),)
+    return (Apply(Summary(mode, item.rule), item.args),)
+
+
+def constraint_atoms(p, grammar):
+    """The production's where constraints as atoms, sorted by printed form."""
     constraints = [c if isinstance(c, Equal) else
                    Apply((PureRelation if grammar.relation(c.name).kind == "pure" else EnvRelation)(c.name), c.args)
                    for c in p.where]
-    atoms.extend(sorted(constraints, key=format_atom))
+    return sorted(constraints, key=format_atom)
 
+
+def production_guards(p, grammar):
+    """InDomain guards: every head argument (parameter order), every non-variable lexical
+    capture term, then every variable in first-occurrence order (head, body references,
+    sorted constraints); identical guards once."""
+    kinds = variable_kinds(grammar, p)
     guards = [InDomain(kind, term) for term, kind in zip(p.head, grammar.signature(p.rule).parameter_kinds)]
-    guards.extend(g for g in captures if not isinstance(g.term, Variable))
-    order = _ordered_variables((p.head, tuple(atoms)))
+    references = tuple(i for i in p.body if isinstance(i, RuleRef))
+    for item in references:
+        callee = grammar.signature(item.rule)
+        if isinstance(callee, LexicalRule) and not isinstance(item.args[0], Variable):
+            guards.append(InDomain(callee.kind, item.args[0]))
+    order = _ordered_variables((p.head, references, tuple(constraint_atoms(p, grammar))))
     guards.extend(InDomain(kinds[name], Variable(name)) for name in order)
-    atoms.extend(dict.fromkeys(guards))  # identical guards once, first occurrence kept
+    return list(dict.fromkeys(guards))
+
+
+def _branch(p, mode, grammar):
+    """The production's branch in `mode`, or None if the branch is impossible."""
+    atoms = []
+    for item in p.body:
+        translated = item_atoms(item, mode, grammar)
+        if translated is None:
+            return None
+        atoms.extend(translated)
+    atoms.extend(constraint_atoms(p, grammar))
+    atoms.extend(g for g in production_guards(p, grammar) if g not in atoms)
     head_names = set(_ordered_variables(p.head))
+    order = _ordered_variables((p.head, tuple(atoms)))
     return Branch(tuple(p.head), tuple(atoms), tuple(sorted(n for n in order if n not in head_names)))
 
 
@@ -203,7 +233,7 @@ def _ordered_variables(term, found=None):
     elif isinstance(term, Equal):
         _ordered_variables(term.left, found)
         _ordered_variables(term.right, found)
-    elif isinstance(term, InDomain):
+    elif isinstance(term, (InDomain, StartsWith)):
         _ordered_variables(term.term, found)
     elif isinstance(term, tuple):
         for t in term:
@@ -264,6 +294,8 @@ def format_atom(atom):
         return f"{format_term(atom.left)} = {format_term(atom.right)}"
     if isinstance(atom, InDomain):
         return f"InDomain[{format_kind(atom.kind)}]({format_term(atom.term)})"
+    if isinstance(atom, StartsWith):
+        return f"StartsWith({format_term(atom.term)}, {_format_value(atom.prefix)})"
     raise TypeError(f"not an atom: {atom!r}")
 
 

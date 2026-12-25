@@ -19,7 +19,7 @@ stays per branch; domain guards are never removed: substitution rewrites a guard
 Each step replaces a conjunction by an equivalent one, so the least fixed point is unchanged.
 """
 
-from .equations import Apply, Branch, Equation, EquationSystem, InDomain
+from .equations import Apply, Branch, Equation, EquationSystem, InDomain, StartsWith
 from .source import Cons, Constant, Equal, Nil, Variable
 
 _NOT_GROUND = object()
@@ -123,6 +123,8 @@ def _substitute(x, name, term):
         return Equal(_substitute(x.left, name, term), _substitute(x.right, name, term))
     if isinstance(x, InDomain):
         return InDomain(x.kind, _substitute(x.term, name, term))
+    if isinstance(x, StartsWith):
+        return StartsWith(_substitute(x.term, name, term), x.prefix)
     return x
 
 
@@ -136,7 +138,7 @@ def _names(x):
         return _names(x.args)
     if isinstance(x, Equal):
         return _names(x.left) | _names(x.right)
-    if isinstance(x, InDomain):
+    if isinstance(x, (InDomain, StartsWith)):
         return _names(x.term)
     if isinstance(x, tuple):
         return set().union(*(_names(t) for t in x)) if x else set()

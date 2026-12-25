@@ -10,7 +10,7 @@ Supported scope (anything else raises Unsupported before solving starts):
 - Every variable of a branch gets its values from a finite source: summary rows, Env
   relation rows, a finite domain (InDomain on a finite kind, matched as a pattern), an
   equality with an already bound side, or a zero-character lexical capture (one value).
-  Lexical atoms, pure relations, and string-domain guards are filters only: they run once
+  Lexical atoms, StartsWith, pure relations, and string-domain guards are filters only: they run once
   their arguments are bound. A variable that only such filters constrain would need an
   unbounded search: Unsupported. Strings are never truncated and no production is skipped.
 - Lexeme atoms require whole-text captures (group 0): the filter tests that the value is a
@@ -40,7 +40,9 @@ check_env(grammar, env) runs first: the solver assumes a valid Env.
 
 from collections import deque
 
-from .equations import Apply, EmptyLexeme, EnvRelation, InDomain, Lexeme, PureRelation, Summary, Unsupported, format_branch
+from .equations import (
+    Apply, EmptyLexeme, EnvRelation, InDomain, Lexeme, PureRelation, StartsWith, Summary, Unsupported, format_branch,
+)
 from .source import (
     ENV_KIND, Atom, Cons, Constant, EnvAtoms, Equal, Nil, RelEnv, Strings, Suffixes, TheEnv, Variable, check_env, domain,
     structurally_valid,
@@ -133,6 +135,9 @@ class _Context:
             return evaluate(atom.left, binding) == evaluate(atom.right, binding)
         if isinstance(atom, InDomain):
             return self.member(atom.kind, evaluate(atom.term, binding))
+        if isinstance(atom, StartsWith):
+            value = evaluate(atom.term, binding)
+            return isinstance(value, str) and value.startswith(atom.prefix)
         values = tuple(evaluate(a, binding) for a in atom.args)
         relation = atom.relation
         if isinstance(relation, (Summary, EnvRelation)):
@@ -272,7 +277,7 @@ def _names(x):
         return set().union(*(_names(a) for a in x.args)) if x.args else set()
     if isinstance(x, Equal):
         return _names(x.left) | _names(x.right)
-    if isinstance(x, InDomain):
+    if isinstance(x, (InDomain, StartsWith)):
         return _names(x.term)
     return set()
 
